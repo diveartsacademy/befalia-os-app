@@ -1,6 +1,6 @@
-/* Copied unchanged from divearts-os/sd-overview.js on 1 Dec 2026 (commit e88480c8), so the
+/* Copied unchanged from divearts-os/sd-overview.js on 1 Dec 2026 (commit b5e2967 on PR 219 branch), so the
    Business tab and the Sea Diva Overview read the sheet by the same rules. If one
-   changes, copy it again. */
+   changes, copy it again. Final once divearts-os PR 219 merges. */
 /* sd-overview.js  (2 Oct 2026)
    ---------------------------------------------------------------------------
    The rules behind the Sea Diva Overview. Pure functions, no network and no
@@ -26,6 +26,10 @@
      When it arrives the sheet moves it to Ready to be shipped, so it shows up
      under shipping. The buy link comes from PRODUCT LIST SDT, SOURCE LINK 1
      and 2, through seadiva.v_product_source_links.
+     A third-party line stays in that lane even when Status Produksi is still
+     blank and even when the invoice is older than 45 days or has no date
+     (1 Dec 2026). Age used to hide every blank-status line. It must not hide
+     a buy. See lineIsThird.
 
    "what needs to be shipped ... already stocked and we can just ship it"
      Rule B2 (3 Sep 2026): shipping is an order level fact. An order is ready
