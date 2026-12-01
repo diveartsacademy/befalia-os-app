@@ -568,9 +568,10 @@ export function indexCatalog(list) {
   });
   return { bySku, byName };
 }
-/* Longest catalog SKU that is its own token in the text. A labelled SKU wins
+/* A labelled SKU wins, then the longest catalog SKU standing as its own token,
    even when that code is not on the product list yet, so the stock log can
-   still name it. */
+   still name it. Product-name matching is the next step (findLink), so a code
+   in the text is never beaten by a looser title. */
 export function matchSource(index, text) {
   const bySku = (index && index.bySku) || {};
   const explicit = skuOf(text);
@@ -881,6 +882,8 @@ export function build(feed, products, now, opts) {
         const text = lineText(l);
         let hit = l.tailcraft ? null : matchSource(catalog, text);
         if (!hit && !l.tailcraft) {
+          /* "close" stays out: a guessed link is worse than none. "name" is a
+             confident loose match (fin/monofin, the words after Variasi:). */
           const link = SO.findLink(linkIdx, text);
           if (link && link.how !== 'close') {
             const named = catalog.byName[low(link.product)];
