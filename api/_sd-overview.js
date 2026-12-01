@@ -1,7 +1,13 @@
 /* Started as a copy of divearts-os/sd-overview.js (13 Oct 2026, commit 7159bfe).
    Buy-link name matching below was loosened in this repo on 1 Dec 2026
    (Fin/Monofin, marketplace Variasi, no cross-SKU guess). divearts-os was
-   not updated with that change. */
+   not updated with that change.
+   1 Dec 2026, third-party visibility: an open third-party line stays in
+   third.todo / third.ordered even when Status Produksi is blank and the
+   invoice is older than 45 days or has no date. Other old or undated blank
+   lines go to statusBlank (title "Status belum diisi"), not only notSetOlder.
+   The same rule is in api/_sd-business.js. divearts-os/sd-overview.js has to
+   carry this routing before the two copies can match again. */
 /* sd-overview.js  (2 Oct 2026)
    ---------------------------------------------------------------------------
    The rules behind the Sea Diva Overview. Pure functions, no network and no
@@ -422,6 +428,7 @@
       list.push({
         product: txt(l.product), store: store, url: url,
         url2: (url1 && url2) ? url2 : '',
+        sourceCategory: txt(l.sourceCategory || l.source_category || ''),
         key: w.join(' '), set: w, has: hasMap(w),
         sizes: w.filter(isSize), weights: w.filter(isKg), colours: w.filter(isColour),
         variant: variantWords(l.product)
@@ -470,6 +477,61 @@
   }
 
   /* ---------------------------------------------------------------------
+     Third party, even when Status Produksi is still blank (1 Dec 2026).
+
+     A line is third-party when any one of these is true:
+       1. Status Produksi is already third_todo or third_ordered
+          ("Order from 3rd Party", "ordering from 3rdparty", "Ordered").
+       2. It matches a PRODUCT LIST row whose sourceCategory is "3rd party".
+          A URL on its own is not proof.
+       3. There is no PRODUCT LIST match, and the leading Latin token is a
+          brand we do not sell. The token is the first word of 4+ letters.
+          It is not third-party when that word is in IN_HOUSE_TOKEN (Sea Diva,
+          Mahina, and the catalogue words those titles start with) or when
+          the same word appears in a catalog product name. If that test does
+          not say foreign, the line stays a blank-status warning.
+
+     Age does not apply once the line is third-party. DONE lines never reach
+     this check: they are already out of the open list.
+  --------------------------------------------------------------------- */
+  var IN_HOUSE_TOKEN = {
+    mahina: 1, seadiva: 1, divearts: 1, diveart: 1, diva: 1,
+    aquata: 1, mythic: 1, valentine: 1,
+    kostum: 1, costume: 1, mermaid: 1, ekor: 1, duyung: 1,
+    timah: 1, pemberat: 1, manta: 1, starfish: 1, kerang: 1,
+    sabuk: 1, pinggang: 1, sea: 1, star: 1, seastar: 1,
+    hair: 1, pin: 1, pins: 1, headband: 1, noctara: 1,
+    fin: 1, monofin: 1, tail: 1, dive: 1, diving: 1, weight: 1,
+    belt: 1, chain: 1, shell: 1, waist: 1, counterweight: 1,
+    earring: 1, earrings: 1, necklace: 1, sock: 1, socks: 1,
+    sleeve: 1, crown: 1, fluke: 1, rashguard: 1, top: 1, corset: 1,
+    cuff: 1, arm: 1, silicone: 1, core: 1, transparent: 1,
+    the: 1, and: 1, for: 1, with: 1, pre: 1, order: 1, new: 1,
+    custom: 1, adult: 1, kids: 1, size: 1, color: 1, colour: 1,
+    variasi: 1, variant: 1, first: 1, original: 1, studio: 1, piece: 1
+  };
+  var STATUS_BLANK_TITLE = 'Status belum diisi';
+
+  function brandToken(text) {
+    var parts = String(text || '').replace(/[^A-Za-z]+/g, ' ').trim().split(/\s+/);
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i].length >= 4) return parts[i].toLowerCase();
+    }
+    return '';
+  }
+  function foreignBrand(text, productNames) {
+    var token = brandToken(text);
+    if (!token || IN_HOUSE_TOKEN[token]) return false;
+    var names = productNames || [];
+    var re = new RegExp('\\b' + token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i');
+    for (var i = 0; i < names.length; i++) {
+      if (re.test(String(names[i] || ''))) return false;
+    }
+    return true;
+  }
+  function isThirdCat(cat) { return /^3rd\s*party$/i.test(txt(cat)); }
+
+  /* ---------------------------------------------------------------------
      The whole picture.
   --------------------------------------------------------------------- */
   function build(input) {
@@ -493,6 +555,8 @@
     });
 
     var idx = linkIndex(input.links);
+    var names = [];
+    (input.links || []).forEach(function (l) { if (l && l.product) names.push(txt(l.product)); });
     var out = {
       sources: sources,
       design: { todo: [], wip: [] },
@@ -500,12 +564,39 @@
       making: [],
       ship: { ready: [], partly: [] },
       shopify: [],
-      notSet: [], notSetOlder: 0,
+      notSet: [], statusBlank: [], statusBlankTitle: STATUS_BLANK_TITLE, notSetOlder: 0,
       other: [],
       unpaid: [], instalments: [], paidButOwing: [],
       openOrders: 0, openLines: 0
     };
     var NOTSET_DAYS = 45;
+
+    /* Blank, and third-party by the catalog category or by an unmatched
+       foreign brand. Status words are handled by group before this. */
+    function lineIsThird(l) {
+      if (l.group === 'done' || l.group === 'ignore') return false;
+      if (l.group === 'third_todo' || l.group === 'third_ordered') return true;
+      var link = findLink(idx, l.item);
+      if (link && link.how !== 'close') {
+        var cat = '';
+        for (var i = 0; i < idx.length; i++) {
+          if (idx[i].product === link.product) { cat = idx[i].sourceCategory || ''; break; }
+        }
+        return isThirdCat(cat);
+      }
+      return l.group === 'blank' && foreignBrand(l.item, names);
+    }
+    function pushThird(o, l) {
+      var v = lineView(o, l);
+      v.buy = findLink(idx, l.item);
+      if (l.group === 'third_ordered') out.third.ordered.push(v);
+      else out.third.todo.push(v);
+    }
+    function pushBlank(o, l) {
+      var v = lineView(o, l);
+      if (o.days !== null && o.days <= NOTSET_DAYS) out.notSet.push(v);
+      else out.statusBlank.push(v);
+    }
 
     all.forEach(function (o) {
       var moneyIn = o.pay === 'paid' || o.pay === 'part';
@@ -537,15 +628,22 @@
 
       var real = open.filter(function (l) { return l.group !== 'blank'; });
       if (!real.length) {
-        /* Every open line is blank. Recent ones are asked about, old ones are
-           only counted, because months old marketplace rows with no status
-           are almost always long delivered. */
+        /* Every open line is blank. A third-party line stays in the
+           third-party lane at any age. Recent other lines are asked about.
+           Older ones, and ones with no invoice date, stay visible under
+           Status belum diisi. They are not dropped. */
         if (withStatus[o.channel + '|' + o.invoice]) return;
-        if (o.days !== null && o.days <= NOTSET_DAYS) {
-          open.forEach(function (l) { out.notSet.push(lineView(o, l)); });
-        } else {
-          out.notSetOlder += open.length;
+        var thirdOpen = open.filter(lineIsThird);
+        if (thirdOpen.length) {
+          out.openOrders++;
+          out.openLines += open.length;
+          open.forEach(function (l) {
+            if (lineIsThird(l)) pushThird(o, l);
+            else pushBlank(o, l);
+          });
+          return;
         }
+        open.forEach(function (l) { pushBlank(o, l); });
         return;
       }
 
@@ -566,7 +664,8 @@
         } else if (l.group === 'making') {
           out.making.push(v);
         } else if (l.group === 'blank') {
-          out.notSet.push(v);
+          if (lineIsThird(l)) pushThird(o, l);
+          else out.notSet.push(v);
         } else if (l.group === 'other') {
           out.other.push(v);
         }
@@ -583,8 +682,9 @@
       }
     });
 
+    out.notSetOlder = out.statusBlank.length;
     var byAge = function (a, b) { return (b.days == null ? -1 : b.days) - (a.days == null ? -1 : a.days); };
-    [out.design.todo, out.design.wip, out.third.todo, out.third.ordered, out.making, out.notSet, out.other,
+    [out.design.todo, out.design.wip, out.third.todo, out.third.ordered, out.making, out.notSet, out.statusBlank, out.other,
      out.ship.ready, out.ship.partly, out.shopify, out.unpaid, out.instalments, out.paidButOwing].forEach(function (a) { a.sort(byAge); });
     return out;
 
@@ -642,7 +742,8 @@
   }
 
   var API = { build: build, followups: followups, resolveTab: resolveTab, parseDate: parseDate,
-              findLink: findLink, linkIndex: linkIndex, TABS: TABS, STATUS: STATUS };
+              findLink: findLink, linkIndex: linkIndex, foreignBrand: foreignBrand,
+              STATUS_BLANK_TITLE: STATUS_BLANK_TITLE, TABS: TABS, STATUS: STATUS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   root.SDOverview = API;
 })(typeof window !== 'undefined' ? window : globalThis);

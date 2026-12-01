@@ -19,8 +19,10 @@ test('marketplace: open product shows, DONE does not, old blank rows get their o
   assert.ok(by('SHP-3RD'));
   assert.ok(by('TOK-1'));
   assert.equal(by('SHP-OLD-DONE'), undefined);
-  assert.equal(by('SHP-OLD-BLANK').stage, 'old_no_status', 'blank and older than 45 days: shown under its own tile, not hidden (Befa, 14 Oct)');
-  assert.equal(out.counts.all, out.orders.filter((o) => o.stage !== 'old_no_status').length, 'All leaves the old no-status ones out');
+  assert.equal(by('SHP-OLD-BLANK').stage, 'old_no_status', 'blank and older than 45 days: its own stage, still on the list (Befa, 14 Oct; warning 1 Dec)');
+  assert.equal(out.counts.all, out.orders.length, 'All keeps the old no-status orders');
+  assert.ok(out.blankStatus.some((o) => o.invoice === 'SHP-OLD-BLANK'));
+  assert.equal(out.statusBlankTitle, 'Status belum diisi');
   assert.equal(by('SHP-NEW-BLANK').stage, 'not_set');
   assert.equal(by('SHP-3RD').stage, 'partly');
   assert.equal(by('SHP-3RD').channel, 'shopee');
@@ -74,7 +76,7 @@ test('non-physical lines never get a pack button', () => {
 });
 
 test('counts: per shop, packed lines, packed today in Bali time', () => {
-  assert.equal(out.counts.shopee, 2);
+  assert.equal(out.counts.shopee, 3);
   assert.equal(out.counts.toko, 1);
   assert.equal(out.counts.packed, 1);
   assert.equal(out.counts.packedLines, 4);

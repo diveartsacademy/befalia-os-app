@@ -29,8 +29,11 @@
 //   "Order at the Shopee order as well" (13 Oct 2026)
 //     SHOPEE - OL and TOKOPEDIA/TIKTOK shop -OL rows with a product not DONE.
 //     The marketplace has the buyer's money, so they always count as paid, as
-//     in the Sea Diva Overview. An order whose products all have no status is
-//     only listed for its first 45 days. Ship-by date (Batas Pengiriman) shown.
+//     in the Sea Diva Overview. An order whose products all have no status,
+//     and none of them is third-party, stays on the list after 45 days under
+//     Status belum diisi (1 Dec 2026). It used to drop out of All. A
+//     third-party line stays in Ready to Buy at any age, including when
+//     Status Produksi is still blank. Ship-by date (Batas Pengiriman) shown.
 //     A title typed in the Qty column, with the Item cell blank, is still the
 //     product (16 Nov 2026, SHOPEE - OL: the only open Shopee order was hidden
 //     that way, so the Shopee chip showed 0).
@@ -39,8 +42,10 @@
 //     buy: Status Produksi in the third_todo group, plus Mahina lines (resold,
 //     no stock of our own; supplier Ocean King, or Freedive Collective),
 //     Shopee or Tokopedia pre-order lines that are not DONE and not packed,
-//     and Shopee or Tokopedia lines whose status is still blank when PRODUCT
-//     LIST SDT says the product's source is 3rd party. Each buy row carries
+//     lines whose status is still blank when PRODUCT LIST SDT says the
+//     product's source is 3rd party, and blank lines with no catalog match
+//     whose leading brand token is not a Sea Diva / Mahina word (1 Dec 2026).
+//     Age does not hide those. Each buy row carries
 //     the supplier and a clickable origin link from that list (the same
 //     columns as seadiva.v_product_source_links, plus the SKU). A manual
 //     order whose payment cell is blank is listed, with a "payment not
@@ -78,10 +83,12 @@ const SO = globalThis.SDOverview;
 export const SRC = { manual: 'MANUAL (IG & WA) - OL', shopify: 'SHOPIFY-OL', shopee: 'SHOPEE - OL', toko: 'TOKOPEDIA/TIKTOK shop -OL' };
 export const CHANNELS = ['shopify', 'shopee', 'toko', 'manual'];
 const MARKETPLACE = { shopee: 1, toko: 1 };
-/* Same window as the Sea Diva Overview (NOTSET_DAYS in sd-overview.js): a
-   marketplace order whose products all have no status is only listed while it
-   is this new. Older blank rows are almost always long delivered. */
+/* Same window as the Sea Diva Overview (NOTSET_DAYS in sd-overview.js).
+   A marketplace order whose open lines are all blank, and none of them is
+   third-party, is still listed after this many days. It is drawn under
+   Status belum diisi. A third-party line is never held back by this window. */
 export const NOTSET_DAYS = 45;
+export const STATUS_BLANK_TITLE = 'Status belum diisi';
 
 const DAY = 86400000;
 
@@ -604,8 +611,8 @@ export function decideIndex(rows) {
 }
 /* Ready to Buy: the third_todo statuses, plus Mahina and marketplace
    pre-orders that are not done, not packed and not already ordered, plus a
-   Shopee or Tokopedia line that is still blank when the product source is
-   third party. */
+   blank line that is third-party by catalog source or by an unmatched
+   foreign brand. Age is not a reason to leave a third-party line out. */
 export function wantsBuy(o, l) {
   if (!o || !l || l.physical === false || l.packed || l.inBox) return false;
   if (l.group === 'done' || l.group === 'ignore' || l.group === 'third_ordered') return false;
@@ -613,7 +620,7 @@ export function wantsBuy(o, l) {
   const text = lineText(l);
   if (MAHINA.test(text)) return true;
   if (MARKETPLACE[o.channel] && PREORDER.test(text)) return true;
-  if (MARKETPLACE[o.channel] && l.group === 'blank' && l.thirdParty) return true;
+  if (l.group === 'blank' && (l.thirdParty || l.foreignBrand)) return true;
   return false;
 }
 function supplierOf(l) {
@@ -739,7 +746,10 @@ function buildWork(orders, tcwork, now) {
         supplier: sup.name, supplierAlt: sup.alt,
         sku: l.sku || '', originUrl: l.originUrl || '',
         paymentNotConfirmed: !!o.paymentNotConfirmed,
-        reason: l.group === 'third_todo' ? 'status' : (l.group === 'blank' && l.thirdParty ? 'source' : (MAHINA.test(lineText(l)) ? 'mahina' : 'preorder')),
+        reason: l.group === 'third_todo' ? 'status'
+          : (l.group === 'blank' && l.thirdParty ? 'source'
+          : (l.group === 'blank' && l.foreignBrand ? 'brand'
+          : (MAHINA.test(lineText(l)) ? 'mahina' : 'preorder'))),
         hint,
         moves: moves.map((m) => ({ to: m[0], label: m[1] }))
       });
@@ -774,8 +784,32 @@ export function build(feed, products, now, opts) {
   const suggestedBy = decideIndex(feed && feed.toDecide);
   const linkIdx = SO.linkIndex((feed && feed.catalog || []).map((raw) => {
     const row = catRow(raw);
-    return { product: row.product, store_1: row.store, link_1: row.link, store_2: row.store2, link_2: row.link2 };
+    return { product: row.product, store_1: row.store, link_1: row.link, store_2: row.store2, link_2: row.link2, sourceCategory: row.sourceCategory };
   }));
+  const catalogNames = Object.keys(catalog.bySku).map((sku) => catalog.bySku[sku].product).filter(Boolean);
+  const emptyHit = { sku: '', product: '', sourceCategory: '', store: '', link: '', store2: '', link2: '' };
+  /* Catalog hit, then the two blank-status third-party tests. An explicit
+     SKU that is not on the list does not fall through to a name match. */
+  function sourceFor(l) {
+    if (l.tailcraft) return { hit: emptyHit, thirdParty: false, foreignBrand: false };
+    const text = lineText(l);
+    let hit = matchSource(catalog, text);
+    let found = !!(hit && hit.sku && catalog.bySku[hit.sku]);
+    if (!hit) {
+      const link = SO.findLink(linkIdx, text);
+      if (link && link.how !== 'close') {
+        const named = catalog.byName[low(link.product)];
+        hit = named || { sku: '', product: link.product, sourceCategory: '', store: link.store || '', link: link.url || '', store2: '', link2: httpUrl(link.url2) };
+        found = true;
+      }
+    }
+    hit = hit || emptyHit;
+    return {
+      hit,
+      thirdParty: isThirdParty(hit.sourceCategory),
+      foreignBrand: l.group === 'blank' && !found && SO.foreignBrand(text, catalogNames)
+    };
+  }
   const stockKnown = !!(feed && feed.stockTab);
   /* Product notes (13 Oct 2026, 22:24): e.g. the customer changed size or
      colour after checkout. One per product line, shared by both dashboards. */
@@ -826,6 +860,10 @@ export function build(feed, products, now, opts) {
       if (t) l.inBox = t;
       const n = notes[o.src + '|' + o.invoice + '|' + l.slot];
       if (n) l.note = n;
+      const src = sourceFor(l);
+      l.thirdParty = src.thirdParty;
+      l.foreignBrand = src.foreignBrand;
+      l._hit = src.hit;
     });
     const open = o.lines.filter((l) => l.group !== 'done' && l.group !== 'ignore');
     let include = false, stage = '';
@@ -836,12 +874,14 @@ export function build(feed, products, now, opts) {
         else if (!open.length) stage = 'close_in_shopify';
       }
     } else if (MARKETPLACE[o.channel]) {
-      /* Nothing is hidden any more (Befa, 14 Oct 00:21: unfinished orders
-         were missing). Old orders with no status at all get their own tile
-         instead of dropping off the list. */
+      /* Nothing is hidden (Befa, 14 Oct). A blank order older than 45 days,
+         or with no invoice date, stays on the list under Status belum diisi
+         unless a line is third-party. Third-party buys stay in Ready to Buy
+         at any age (1 Dec 2026). */
       const anySet = open.some((l) => l.group !== 'blank' || l.packed);
+      const thirdOpen = open.some((l) => !l.packed && (l.group === 'third_todo' || l.group === 'third_ordered' || l.thirdParty || l.foreignBrand));
       include = open.length > 0;
-      if (include && !anySet && !(o.days !== null && o.days <= NOTSET_DAYS)) stage = 'old_no_status';
+      if (include && !anySet && !thirdOpen && !(o.days !== null && o.days <= NOTSET_DAYS)) stage = 'old_no_status';
     } else if ((o.pay === 'paid' || o.pay === 'part') && open.length && !o.shipped) {
       include = true;
     } else if (o.pay === 'unpaid' && open.length && !o.shipped && open.some((l) => l.group !== 'blank')) {
@@ -880,18 +920,8 @@ export function build(feed, products, now, opts) {
       doneCount: o.lines.length - open.length, lineCount: o.lines.length,
       lines: show.map((l) => {
         const text = lineText(l);
-        let hit = l.tailcraft ? null : matchSource(catalog, text);
-        if (!hit && !l.tailcraft) {
-          /* "close" stays out: a guessed link is worse than none. "name" is a
-             confident loose match (fin/monofin, the words after Variasi:). */
-          const link = SO.findLink(linkIdx, text);
-          if (link && link.how !== 'close') {
-            const named = catalog.byName[low(link.product)];
-            hit = named || { sku: '', product: link.product, sourceCategory: '', store: link.store || '', link: link.url || '', store2: '', link2: httpUrl(link.url2) };
-          }
-        }
-        hit = hit || { sku: '', product: '', sourceCategory: '', store: '', link: '', store2: '', link2: '' };
-        const thirdParty = isThirdParty(hit.sourceCategory);
+        const hit = l._hit || emptyHit;
+        const thirdParty = !!l.thirdParty;
         let supplierName = hit.store || '', supplierAlt = hit.store2 || '';
         if (!supplierName && MAHINA.test(text)) { supplierName = 'Ocean King'; supplierAlt = 'Freedive Collective'; }
         const tabananQty = stockKnown && hit.sku ? (Object.prototype.hasOwnProperty.call(onHand, hit.sku) ? onHand[hit.sku] : 0) : null;
@@ -905,7 +935,7 @@ export function build(feed, products, now, opts) {
           packed: l.packed || null,
           inBox: l.inBox || null,
           note: l.note || null,
-          sku: hit.sku, thirdParty, supplierName, supplierAlt, originUrl: hit.link || hit.link2 || '',
+          sku: hit.sku, thirdParty, foreignBrand: !!l.foreignBrand, supplierName, supplierAlt, originUrl: hit.link || hit.link2 || '',
           tabananQty, stockKnown, suggested: suggestedBy[o.invoice + '|' + l.slot] || '',
           needsDecision: stage !== 'unpaid' && stage !== 'old_no_status' && physicalLine && !l.packed && !!DECIDE_STATUS[low(l.status)],
           photo: l.tailcraft ? null : photoFor(idx, o.channel, l)
@@ -921,15 +951,15 @@ export function build(feed, products, now, opts) {
   orders.sort((a, b) => (RANK[a.stage] - RANK[b.stage]) || (due(a) - due(b)) ||
     ((b.days == null ? -1 : b.days) - (a.days == null ? -1 : a.days)));
 
-  /* "All" leaves out the old no-status marketplace orders; they have their
-     own tile so they never bury the work of today. */
-  const counts = { all: orders.filter((o) => o.stage !== 'old_no_status').length, shopify: 0, manual: 0, shopee: 0, toko: 0, tailcraft: 0, ready: 0, partly: 0, production: 0, not_set: 0,
+  /* All includes the old blank-status orders. The page draws them under
+     Status belum diisi so they stay visible without being silently dropped. */
+  const counts = { all: orders.length, shopify: 0, manual: 0, shopee: 0, toko: 0, tailcraft: 0, ready: 0, partly: 0, production: 0, not_set: 0,
                    packed: 0, to_send: 0, pickup: 0, unpaid: 0, old_no_status: 0, close_in_shopify: 0, paperwork: 0, no_items: 0, lines: 0, photos: 0, productPhotos: 0, markDone: 0,
                    packedLines: 0, packedToday: 0 };
   const today = witaDay(now.toISOString());
   orders.forEach((o) => {
     counts[o.stage]++;
-    if (o.stage !== 'old_no_status') counts[o.channel]++;
+    counts[o.channel]++;
     o.lines.forEach((l) => {
       counts.lines++;
       if (l.markDone) counts.markDone++;
@@ -955,7 +985,9 @@ export function build(feed, products, now, opts) {
      _work_move). Until the feed carries the click list, the page shows the
      lists without buttons and says why. */
   workOut.live = !!(feed && Array.isArray(feed.work));
-  return { ok: true, generatedAt: now.toISOString(), sources, counts, orders, shipped, work: workOut, certs: buildCerts(all, feed) };
+  const blankStatus = orders.filter((o) => o.stage === 'old_no_status');
+  return { ok: true, generatedAt: now.toISOString(), sources, counts, orders, blankStatus,
+           statusBlankTitle: STATUS_BLANK_TITLE, shipped, work: workOut, certs: buildCerts(all, feed) };
 }
 
 /* ---------------------------------------------------------------------
