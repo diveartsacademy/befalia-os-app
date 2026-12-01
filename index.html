@@ -191,12 +191,6 @@
   .aff-quote{font-family:var(--serif);font-style:italic;font-size:19px;color:var(--aquasoft);line-height:1.5;margin:6px 0 14px;max-width:780px;}
   .aff-bar{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;}
   .aff-label{font-size:10px;letter-spacing:1.6px;text-transform:uppercase;color:var(--muted);font-weight:700;}
-  .priv-toggle{margin-left:auto;font-family:var(--serif);font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);background:rgba(255,255,255,.03);border:1px solid var(--aqualine);border-radius:999px;padding:8px 14px;cursor:pointer;}
-  .priv-toggle.on{color:#04121f;background:linear-gradient(180deg,var(--aqua),var(--aqua2));border-color:var(--aqua);font-weight:700;}
-  body.private .sensitive>*:not(h2){filter:blur(9px);transition:filter .2s;pointer-events:none;user-select:none;}
-  body.private .sensitive.revealed>*{filter:none;pointer-events:auto;}
-  body.private .sensitive{position:relative;cursor:pointer;}
-  body.private .sensitive:not(.revealed)::after{content:"🔒 tap to reveal";position:absolute;top:50%;left:0;right:0;text-align:center;transform:translateY(-50%);color:var(--aqua2);font-size:12px;letter-spacing:1px;font-weight:700;z-index:5;}
   .fl-tag{flex:none;font-size:10px;font-weight:800;letter-spacing:.4px;padding:3px 8px;border-radius:999px;margin-left:auto;text-transform:uppercase;}
   /* ---------- Goals tab ---------- */
   .gl-years{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px;}
@@ -644,7 +638,6 @@ const REL=[
   {key:'family',label:'Family',icon:'👪',parent:'3a2eb411ed7a81398b04e61062b876f7',hint:'a family member'},
 ];
 let connShow={love:false,friend:false,family:false};
-let privateMode=LS.get('plos_private',false);
 const ROUTES={
   Relationship:{id:'3a1eb411ed7a8106a83ac5cdba8aeec4',icon:'💗',label:'Love Life'},
   Person:{id:'39eeb411ed7a81b2b21de1c5a3f9acd2',icon:'👥',label:'People'},
@@ -669,11 +662,6 @@ function buildTabs(){
     b.onclick=()=>showTab(t[0]);
     bar.appendChild(b);
   });
-  const pv=document.createElement('button');pv.className='priv-toggle'+(privateMode?' on':'');pv.id='priv-toggle';pv.textContent=privateMode?'🔒 Private':'🔓 Private';pv.title='Blurs sensitive cards on screen only — not encryption';
-  pv.onclick=()=>{privateMode=!privateMode;LS.set('plos_private',privateMode);document.body.classList.toggle('private',privateMode);pv.classList.toggle('on',privateMode);pv.textContent=privateMode?'🔒 Private':'🔓 Private';if(!privateMode)document.querySelectorAll('.sensitive.revealed').forEach(c=>c.classList.remove('revealed'));};
-  bar.appendChild(pv);
-  if(privateMode)document.body.classList.add('private');
-  document.addEventListener('click',e=>{if(!document.body.classList.contains('private'))return;const card=e.target.closest('.sensitive');if(card&&!card.classList.contains('revealed')){card.classList.add('revealed');}});
 }
 
 /* ---------- Notion daily sync (best-effort) ---------- */
@@ -2840,6 +2828,7 @@ function buildTodo(){
 var __ctTimer;function scheduleCardTools(){clearTimeout(__ctTimer);__ctTimer=setTimeout(addCardTools,180);}
 function watchCards(){addCardTools();try{new MutationObserver(scheduleCardTools).observe(document.body,{childList:true,subtree:true});}catch(e){}}
 (async function init(){
+  try{localStorage.removeItem('plos_private');}catch(e){}
   window.__day=today();setInterval(()=>{if(window.__day!==today()){window.__day=today();try{location.reload();}catch(e){}}},60000);
   buildTabs();
   buildCommand();
