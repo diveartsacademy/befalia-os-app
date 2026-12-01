@@ -53,7 +53,7 @@
     ['packed', 'Packed, pickup or send?'],
     ['to_send', 'To send'],
     ['unpaid', 'Not paid yet'],
-    ['old_no_status', 'Old, no status'],
+    ['old_no_status', 'Status belum diisi'],
     ['paperwork', 'Only paperwork left'],
     ['close_in_shopify', 'Close in Shopify']
   ];
@@ -62,7 +62,7 @@
     packed: 'Packed. Does the customer pick it up, or do we send it?',
     to_send: 'Packed, going out by courier. Print or write the label below, then save the tracking code.',
     unpaid: 'Not paid yet, but production has started. Do not send before it is paid.',
-    old_no_status: 'Older than 45 days with no production status. If it went out long ago, tap Already shipped. If not, set its status in the sheet.',
+    old_no_status: 'Status belum diisi. Older than 45 days, or no invoice date, and Status Produksi is still blank. If it went out long ago, tap Already shipped. If not, set its status in the sheet.',
     partly: 'Some products are ready, the rest are still being made or bought.',
     production: 'Still being designed, made or bought.',
     not_set: 'Paid, but no production status is written in the sheet yet.',
@@ -513,11 +513,24 @@
       return list.length ? list.map(function (x) { return buyRow(x, opts); }).join('') : '<div class="biz-empty">Nothing here.</div>';
     };
     return '<div class="biz-buy"><h4>Ready to Buy (' + buy.length + ')</h4>' +
-      '<div class="why">Buy or pre-order these so they can be packed. Mahina fins come from Ocean King, or Freedive Collective.</div>' +
+      '<div class="why">Buy or pre-order these so they can be packed. Mahina fins come from Ocean King, or Freedive Collective. An open third-party line stays here even when it is older than 45 days.</div>' +
       rows(buy) +
       '<h4>Ordered, waiting to arrive (' + ord.length + ')</h4>' +
       '<div class="why">Already bought. When it arrives, tap Arrived, ready to pack.</div>' +
       rows(ord, { missingLink: false }) + '</div>';
+  }
+
+  /* Old or undated blank Status Produksi that is not a third-party buy.
+     The heading is the exact warning title. */
+  function blankStatusHtml(orders) {
+    var list = (orders || []).filter(function (o) {
+      return o.stage === 'old_no_status' && (S.ch === 'all' || o.channel === S.ch);
+    });
+    if (!list.length) return '';
+    return '<div class="biz-buy biz-blankstatus"><h4>Status belum diisi</h4>' +
+      '<div class="why">' + list.length + (list.length === 1 ? ' order is' : ' orders are') +
+      ' older than 45 days, or have no invoice date, and Status Produksi is still blank. They stay on All. Set the status in the sheet, or tap Already shipped if it went out long ago.</div>' +
+      '<div class="biz-list">' + list.map(cardHtml).join('') + '</div></div>';
   }
 
   function seadiva() {
@@ -562,7 +575,10 @@
     }).join('') + '</div>';
 
     var list = (d.orders || []).filter(function (o) {
-      return ((S.stage === 'all' && o.stage !== 'old_no_status') || o.stage === S.stage) && (S.ch === 'all' || o.channel === S.ch);
+      /* Old blank rows are drawn under Status belum diisi, which is part of
+         All, so they are not dropped and not repeated in the card grid. */
+      var stageOk = S.stage === 'all' ? o.stage !== 'old_no_status' : (S.stage === 'old_no_status' ? false : o.stage === S.stage);
+      return stageOk && (S.ch === 'all' || o.channel === S.ch);
     });
     var shipBox = '';
     /* Finished orders leave the list. Only a one-line count stays, folded,
@@ -580,8 +596,11 @@
             (k.src === 'SHOPIFY-OL' ? ' Also mark it fulfilled in Shopify.' : '') + '</span>' : '') + '</div>';
       }).join('') + '</div>';
     }
-    var body = S.stage === 'buy' ? buySection(d)
-      : (list.length ? '<div class="biz-list">' + list.map(cardHtml).join('') + '</div>'
+    var showBlank = S.stage === 'all' || S.stage === 'buy' || S.stage === 'old_no_status';
+    var blankBox = showBlank ? blankStatusHtml(d.orders) : '';
+    var grid = list.length ? '<div class="biz-list">' + list.map(cardHtml).join('') + '</div>' : '';
+    var body = S.stage === 'buy' ? buySection(d) + blankBox
+      : (grid || blankBox ? grid + blankBox
       : '<div class="biz-empty">' + (c.all ? 'Nothing in this filter.' : 'No paid order is waiting. Every paid order in the sheet is done or shipped.') + '</div>');
     if (c.packedToday) photoLine0 = '<div class="biz-fresh">Packed today: ' + c.packedToday + (c.packedToday === 1 ? ' product.' : ' products.') + ' Each pack is a done task on your To-Do.</div>';
     var photoLine = c.lines ? '<div class="biz-fresh">' + c.photos + ' of ' + c.lines + ' products have a photo, all from seadivatails.com. ' +
@@ -602,7 +621,7 @@
         (W && wc.waiting ? ' · ' + wc.waiting + ' waiting on others' : '') + '</button>' +
       '<button data-view="pack" class="' + (S.view === 'pack' ? 'on' : '') + '"><b>' + (c.ready || 0) + '</b>Pack &amp; ship · ready to pack</button>' +
       '<button data-view="certs" class="' + (S.view === 'certs' ? 'on' : '') + '"><b>' + (d.certs ? (d.certs.waiting || []).length : '?') + '</b>Certificates · waiting</button></div>';
-    if (S.view === 'work') return h + '<div class="biz-fresh">' + esc(fresh) + '</div>' + warn + notice + views + workHtml(d);
+    if (S.view === 'work') return h + '<div class="biz-fresh">' + esc(fresh) + '</div>' + warn + notice + views + workHtml(d) + blankStatusHtml(d.orders);
     if (S.view === 'certs') return h + '<div class="biz-fresh">' + esc(fresh) + '</div>' + warn + notice + views + certsHtml(d);
     return h + '<div class="biz-fresh">' + esc(fresh) + '</div>' + warn + notice + views + tiles + chans + photoLine0 + photoLine + shipBox + body;
   }
@@ -710,6 +729,7 @@
     }
     return warn + tiles + log + secs;
   }
+  /* blankStatusHtml is appended by seadiva() for My work, and inside Pack. */
   function workItem(key) {
     var W = S.data && S.data.work, hit = null;
     if (!W) return null;
@@ -1294,6 +1314,7 @@
   /* The host page calls this when the Business tab opens. Loads once, then
      only on Refresh, so switching tabs does not hammer the database. */
   window.__bizBuyRow = buyRow;
+  window.__bizBlankStatus = function (orders) { return blankStatusHtml(orders); };
   window.bizOpen = function () { render(); if (!S.data && !S.loading && !S.err) load(); };
   window.bizReload = load;
   render();
