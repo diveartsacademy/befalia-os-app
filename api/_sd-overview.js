@@ -1,13 +1,6 @@
-/* Started as a copy of divearts-os/sd-overview.js (13 Oct 2026, commit 7159bfe).
-   Buy-link name matching below was loosened in this repo on 1 Dec 2026
-   (Fin/Monofin, marketplace Variasi, no cross-SKU guess). divearts-os was
-   not updated with that change.
-   1 Dec 2026, third-party visibility: an open third-party line stays in
-   third.todo / third.ordered even when Status Produksi is blank and the
-   invoice is older than 45 days or has no date. Other old or undated blank
-   lines go to statusBlank (title "Status belum diisi"), not only notSetOlder.
-   The same rule is in api/_sd-business.js. divearts-os/sd-overview.js has to
-   carry this routing before the two copies can match again. */
+/* Copied unchanged from divearts-os/sd-overview.js on 1 Dec 2026 (commit e88480c8), so the
+   Business tab and the Sea Diva Overview read the sheet by the same rules. If one
+   changes, copy it again. */
 /* sd-overview.js  (2 Oct 2026)
    ---------------------------------------------------------------------------
    The rules behind the Sea Diva Overview. Pure functions, no network and no
