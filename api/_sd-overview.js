@@ -1,13 +1,6 @@
-/* Started as a copy of divearts-os/sd-overview.js (13 Oct 2026, commit 7159bfe).
-   Buy-link name matching below was loosened in this repo on 1 Dec 2026
-   (Fin/Monofin, marketplace Variasi, no cross-SKU guess). divearts-os was
-   not updated with that change.
-   1 Dec 2026, third-party visibility: an open third-party line stays in
-   third.todo / third.ordered even when Status Produksi is blank and the
-   invoice is older than 45 days or has no date. Other old or undated blank
-   lines go to statusBlank (title "Status belum diisi"), not only notSetOlder.
-   The same rule is in api/_sd-business.js. divearts-os/sd-overview.js has to
-   carry this routing before the two copies can match again. */
+/* Copied unchanged from divearts-os/sd-overview.js on 1 Dec 2026 (commit b5e2967 on PR 219 branch), so the
+   Business tab and the Sea Diva Overview read the sheet by the same rules. If one
+   changes, copy it again. Final once divearts-os PR 219 merges. */
 /* sd-overview.js  (2 Oct 2026)
    ---------------------------------------------------------------------------
    The rules behind the Sea Diva Overview. Pure functions, no network and no
@@ -33,6 +26,10 @@
      When it arrives the sheet moves it to Ready to be shipped, so it shows up
      under shipping. The buy link comes from PRODUCT LIST SDT, SOURCE LINK 1
      and 2, through seadiva.v_product_source_links.
+     A third-party line stays in that lane even when Status Produksi is still
+     blank and even when the invoice is older than 45 days or has no date
+     (1 Dec 2026). Age used to hide every blank-status line. It must not hide
+     a buy. See lineIsThird.
 
    "what needs to be shipped ... already stocked and we can just ship it"
      Rule B2 (3 Sep 2026): shipping is an order level fact. An order is ready
