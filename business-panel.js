@@ -224,6 +224,7 @@
       '.biz-brow .meta{font:12px/1.4 var(--sans);color:var(--muted);margin-top:3px}' +
       '.biz-brow .sup{font:600 11.5px var(--sans);color:var(--aquasoft)}' +
       '.biz-origin{font:700 11.5px var(--sans);color:var(--aqua);margin-left:6px}' +
+      '.biz-nolink{font:700 12px/1.35 var(--sans);color:#ffd27f;margin-top:3px}' +
       '.biz-paytag{font:700 10.5px var(--sans);letter-spacing:.3px;text-transform:uppercase;padding:2px 6px;border-radius:6px;background:rgba(255,210,127,.16);color:#ffe2a8}' +
       '.biz-stock{font:12.5px/1.4 var(--sans);color:var(--aquasoft);margin-top:4px}' +
       '.biz-bhint{font:12px/1.35 var(--sans);color:#ffd99a;margin-top:4px}' +
@@ -467,17 +468,27 @@
       '</div>';
   }
 
-  /* Compact row for Ready to Buy and Ordered, waiting to arrive. */
-  function buyRow(x) {
+  /* Compact row for Ready to Buy and Ordered, waiting to arrive.
+     The missing-link warning is for Ready to Buy only (opts.missingLink). */
+  function originHref(url) {
+    var s = String(url || '').trim();
+    return /^https?:\/\//i.test(s) ? s : '';
+  }
+  function buyRow(x, opts) {
     var ph = x.photo && x.photo.url
       ? '<a class="biz-ph" href="' + esc(x.photo.url) + '" target="_blank" rel="noopener"><img loading="lazy" referrerpolicy="no-referrer" alt="" src="' + esc(x.photo.url) + '" onerror="this.parentNode.outerHTML=\'<div class=&quot;biz-ph&quot;>no photo</div>\'"></a>'
       : '<div class="biz-ph">no photo</div>';
     var detail = (x.detail || []).map(function (t) { return '<div class="d">' + esc(t) + '</div>'; }).join('');
-    var origin = x.originUrl
-      ? '<a class="biz-origin" href="' + esc(x.originUrl) + '" target="_blank" rel="noopener">Origin</a>'
+    var href = originHref(x.originUrl);
+    var origin = href
+      ? '<a class="biz-origin" href="' + esc(href) + '" target="_blank" rel="noopener">Origin</a>'
       : '';
-    var sup = (x.supplier || origin)
-      ? '<div class="sup">' + esc(x.supplier || 'Supplier') + (x.supplierAlt ? ' <span class="d">or ' + esc(x.supplierAlt) + '</span>' : '') + origin + '</div>'
+    var storeName = String(x.supplier || x.supplierName || '').trim();
+    var missing = (!opts || opts.missingLink !== false) && storeName && !href
+      ? '<div class="biz-nolink">Link beli belum ada di PRODUCT LIST SDT</div>'
+      : '';
+    var sup = (storeName || origin)
+      ? '<div class="sup">' + esc(storeName || 'Supplier') + (x.supplierAlt ? ' <span class="d">or ' + esc(x.supplierAlt) + '</span>' : '') + origin + '</div>' + missing
       : '<div class="sup">Unknown</div>';
     var payTag = x.paymentNotConfirmed ? ' <span class="biz-paytag">payment not confirmed</span>' : '';
     var live = S.data && S.data.work && S.data.work.live;
@@ -498,13 +509,15 @@
     var W = (d && d.work) || {}, items = W.items || {};
     var on = function (x) { return S.ch === 'all' || x.channel === S.ch; };
     var buy = (items.buy || []).filter(on), ord = (items.ordered || []).filter(on);
-    var rows = function (list) { return list.length ? list.map(buyRow).join('') : '<div class="biz-empty">Nothing here.</div>'; };
+    var rows = function (list, opts) {
+      return list.length ? list.map(function (x) { return buyRow(x, opts); }).join('') : '<div class="biz-empty">Nothing here.</div>';
+    };
     return '<div class="biz-buy"><h4>Ready to Buy (' + buy.length + ')</h4>' +
       '<div class="why">Buy or pre-order these so they can be packed. Mahina fins come from Ocean King, or Freedive Collective.</div>' +
       rows(buy) +
       '<h4>Ordered, waiting to arrive (' + ord.length + ')</h4>' +
       '<div class="why">Already bought. When it arrives, tap Arrived, ready to pack.</div>' +
-      rows(ord) + '</div>';
+      rows(ord, { missingLink: false }) + '</div>';
   }
 
   function seadiva() {
@@ -1280,6 +1293,7 @@
 
   /* The host page calls this when the Business tab opens. Loads once, then
      only on Refresh, so switching tabs does not hammer the database. */
+  window.__bizBuyRow = buyRow;
   window.bizOpen = function () { render(); if (!S.data && !S.loading && !S.err) load(); };
   window.bizReload = load;
   render();

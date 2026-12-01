@@ -1,6 +1,7 @@
-/* Copied unchanged from divearts-os/sd-overview.js on 13 Oct 2026 (commit 7159bfe), so the
-   Business tab and the Sea Diva Overview read the sheet by the same rules. If one
-   changes, copy it again. */
+/* Started as a copy of divearts-os/sd-overview.js (13 Oct 2026, commit 7159bfe).
+   Buy-link name matching below was loosened in this repo on 1 Dec 2026
+   (Fin/Monofin, marketplace Variasi, no cross-SKU guess). divearts-os was
+   not updated with that change. */
 /* sd-overview.js  (2 Oct 2026)
    ---------------------------------------------------------------------------
    The rules behind the Sea Diva Overview. Pure functions, no network and no
@@ -318,54 +319,153 @@
   }
 
   /* ---------------------------------------------------------------------
-     Buy links. A product name match against PRODUCT LIST SDT. Exact first,
-     then the longest product name contained in the order text, then the
-     closest by shared words, which is labelled so a person checks it.
+     Buy links. A product name match against PRODUCT LIST SDT.
+
+     Order: the exact normalised name, then a looser name match. A labelled
+     SKU is decided earlier, in _sd-business matchSource, and wins over this.
+
+     Marketplace titles are longer than the catalog. Fin and Monofin are the
+     same word. Listing phrases such as "Ekor Mermaid" and "Fin Duyung" are
+     ignored. A size range (37-39) and a weight (0.5kg, 1kg) have to agree,
+     and the words after Variasi: have to be on that catalog row. Two rows
+     that still score the same are no match: the wrong SKU is worse than none.
+     Only rows with a store name or an http(s) link are indexed.
   --------------------------------------------------------------------- */
   var STOP = { variasi: 1, variant: 1, size: 1, color: 1, colour: 1, design: 1, the: 1, and: 1, with: 1, 'for': 1, of: 1, a: 1 };
+  var SIZEISH = { adult: 1, adults: 1, kids: 1, kid: 1, child: 1, children: 1, xs: 1, s: 1, m: 1, l: 1, xl: 1, xxl: 1 };
+  var COLOUR = { black: 1, white: 1, gold: 1, silver: 1, purple: 1, pink: 1, blue: 1, red: 1, green: 1, yellow: 1,
+                 coral: 1, orange: 1, teal: 1, navy: 1, brown: 1, grey: 1, gray: 1, sunset: 1, ocean: 1 };
   function words(s) {
-    return low(s).replace(/0,5/g, '0.5').replace(/[^a-z0-9.]+/g, ' ').replace(/\.(?!\d)/g, ' ')
-      .split(' ').filter(function (w) { return w && !STOP[w]; });
+    var t = low(s)
+      .replace(/&amp;/g, ' ')
+      .replace(/[–—]/g, '-')
+      .replace(/(\d),(\d)/g, '$1.$2')
+      .replace(/\bmonofins?\b/g, 'fin')
+      .replace(/\bekor\s+mermaid\b/g, ' ')
+      .replace(/\bfin\s+duyung\b/g, ' ')
+      .replace(/\bfin\s+mermaid\b/g, ' ')
+      .replace(/\bsabuk\s+pinggang\b/g, ' waist ')
+      .replace(/\bpemberat\b/g, ' counterweight ')
+      .replace(/\brantai\b/g, ' chain ')
+      .replace(/(^|[^\d])(\d{2})\s*[-\/]\s*(\d{2})(?!\d)/g, '$1 $2-$3 ')
+      .replace(/\b\d+(?:\.\d+)?\s*(?:lbs|lb)\b/g, ' ')
+      .replace(/(\d+(?:\.\d+)?)\s*kg\b/g, ' $1kg ');
+    return t.replace(/[^a-z0-9.\-]+/g, ' ').replace(/\.(?!\d)/g, ' ').split(/\s+/).filter(function (w) {
+      return w && w !== '-' && !STOP[w];
+    });
   }
   function key(s) { return words(s).join(' '); }
+  function uniq(list) {
+    var seen = {}, out = [];
+    (list || []).forEach(function (w) { if (w && !seen[w]) { seen[w] = 1; out.push(w); } });
+    return out;
+  }
+  function hasMap(list) {
+    var m = {};
+    (list || []).forEach(function (w) { m[w] = 1; });
+    return m;
+  }
+  function sameList(a, b) {
+    if (a.length !== b.length) return false;
+    var m = hasMap(a);
+    for (var i = 0; i < b.length; i++) if (!m[b[i]]) return false;
+    return true;
+  }
+  function isSize(w) { return /^\d{2}-\d{2}$/.test(w); }
+  function isKg(w) { return /^\d+(?:\.\d+)?kg$/.test(w); }
+  function isColour(w) { return !!COLOUR[w]; }
+  function httpLink(v) { return /^https?:\/\//i.test(v || '') ? String(v).trim() : ''; }
+  /* The tail after " - " (or "KG/ White") is the colour or model. Size words
+     stay in the token list for scoring, but they are not required by themselves:
+     "Adult S" still matches a catalog row that only says "Adult". */
+  function variantWords(product) {
+    var raw = String(product || '');
+    var parts = raw.split(/\s+-\s+/);
+    if (parts.length < 2) {
+      var masked = raw.replace(/(\d{2})\s*\/\s*(\d{2})/g, '$1-$2');
+      parts = masked.split(/\s*\/\s*/);
+    }
+    if (parts.length < 2) return [];
+    return uniq(words(parts.slice(1).join(' '))).filter(function (w) {
+      return !SIZEISH[w] && !isSize(w) && !isKg(w);
+    });
+  }
+  function splitVariasi(text) {
+    var s = String(text || ''), re = /variasi\s*:|variant\s*:/ig, m, last = null;
+    while ((m = re.exec(s))) last = m;
+    if (!last) return { variasi: '' };
+    return { variasi: s.slice(last.index + last[0].length) };
+  }
+  function describe(text) {
+    var variasiText = splitVariasi(text).variasi;
+    var tokens = uniq(words(text));
+    var vtokens = uniq(words(variasiText));
+    return {
+      tokens: tokens,
+      has: hasMap(tokens),
+      sizes: tokens.filter(isSize),
+      weights: tokens.filter(isKg),
+      colours: (variasiText ? vtokens : tokens).filter(isColour),
+      variasi: vtokens.filter(function (w) { return !SIZEISH[w] && !isSize(w) && !isKg(w); })
+    };
+  }
 
   function linkIndex(links) {
     var list = [];
     (links || []).forEach(function (l) {
       if (!l || !l.product) return;
-      var url = /^https?:\/\//i.test(l.link_1 || '') ? l.link_1 : (/^https?:\/\//i.test(l.link_2 || '') ? l.link_2 : '');
-      if (!url) return;
-      var w = words(l.product);
-      list.push({ product: txt(l.product), store: txt(l.store_1 || l.store_2 || ''), url: url,
-                  url2: (url === l.link_1 && /^https?:\/\//i.test(l.link_2 || '')) ? l.link_2 : '',
-                  key: w.join(' '), set: w });
+      var url1 = httpLink(l.link_1), url2 = httpLink(l.link_2);
+      var url = url1 || url2;
+      var store = txt(l.store_1 || l.store_2 || '');
+      if (!url && !store) return;
+      var w = uniq(words(l.product));
+      list.push({
+        product: txt(l.product), store: store, url: url,
+        url2: (url1 && url2) ? url2 : '',
+        key: w.join(' '), set: w, has: hasMap(w),
+        sizes: w.filter(isSize), weights: w.filter(isKg), colours: w.filter(isColour),
+        variant: variantWords(l.product)
+      });
     });
     return list;
   }
 
   function findLink(idx, item) {
-    if (!idx || !idx.length) return null;
-    var k = key(item), ws = words(item), wset = {};
-    ws.forEach(function (w) { wset[w] = 1; });
-    var i, best = null;
-    for (i = 0; i < idx.length; i++) if (idx[i].key === k) return mk(idx[i], 'exact');
-    for (i = 0; i < idx.length; i++) {
-      var p = idx[i];
-      if (p.key.length >= 8 && (' ' + k + ' ').indexOf(' ' + p.key + ' ') >= 0) {
-        if (!best || p.key.length > best.key.length) best = p;
-      }
+    if (!idx || !idx.length || !txt(item)) return null;
+    var k = key(item), exact = [];
+    for (var i = 0; i < idx.length; i++) if (idx[i].key && idx[i].key === k) exact.push(idx[i]);
+    if (exact.length === 1) return mk(exact[0], 'exact');
+    if (exact.length > 1) return null;
+
+    var info = describe(item);
+    var vocab = {};
+    idx.forEach(function (p) { (p.variant || []).forEach(function (w) { vocab[w] = 1; }); });
+    var must = info.tokens.filter(function (w) { return vocab[w]; });
+    var ranked = [];
+    idx.forEach(function (p) {
+      if (blocked(info, p, must)) return;
+      var shared = 0;
+      info.tokens.forEach(function (w) { if (p.has[w]) shared++; });
+      if (shared < 2 || !p.set.length || shared / p.set.length < 0.5) return;
+      ranked.push({ p: p, shared: shared });
+    });
+    if (!ranked.length) return null;
+    ranked.sort(function (a, b) { return b.shared - a.shared; });
+    if (ranked.length > 1 && ranked[0].shared === ranked[1].shared) return null;
+    var winner = ranked[0].p;
+    var how = winner.key.length >= 8 && (' ' + k + ' ').indexOf(' ' + winner.key + ' ') >= 0 ? 'contained' : 'name';
+    return mk(winner, how);
+
+    function blocked(info, p, must) {
+      var n;
+      if ((info.sizes.length || p.sizes.length) && !sameList(info.sizes, p.sizes)) return true;
+      if ((info.weights.length || p.weights.length) && !sameList(info.weights, p.weights)) return true;
+      if (info.colours.length && p.colours.length && !sameList(info.colours, p.colours)) return true;
+      for (n = 0; n < info.variasi.length; n++) if (!p.has[info.variasi[n]]) return true;
+      for (n = 0; n < p.variant.length; n++) if (!info.has[p.variant[n]]) return true;
+      for (n = 0; n < must.length; n++) if (!p.has[must[n]]) return true;
+      return false;
     }
-    if (best) return mk(best, 'contained');
-    var top = null, second = 0;
-    for (i = 0; i < idx.length; i++) {
-      var q = idx[i], hit = 0;
-      q.set.forEach(function (w) { if (wset[w]) hit++; });
-      var score = q.set.length ? hit / q.set.length : 0;
-      if (!top || score > top.score) { if (top) second = Math.max(second, top.score); top = { p: q, score: score }; }
-      else if (score > second) second = score;
-    }
-    if (top && top.score >= 0.7 && top.score - second >= 0.1) return mk(top.p, 'close');
-    return null;
     function mk(p, how) { return { product: p.product, store: p.store, url: p.url, url2: p.url2, how: how }; }
   }
 
