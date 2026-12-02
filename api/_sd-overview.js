@@ -1,6 +1,6 @@
-/* Copied unchanged from divearts-os/sd-overview.js on 1 Dec 2026 (commit b5e2967 on PR 219 branch), so the
+/* Copied unchanged from divearts-os/sd-overview.js on 2 Dec 2026 (commit 700e848 on PR 221 branch), so the
    Business tab and the Sea Diva Overview read the sheet by the same rules. If one
-   changes, copy it again. Final once divearts-os PR 219 merges. */
+   changes, copy it again. Final once divearts-os PR 221 merges. */
 /* sd-overview.js  (2 Oct 2026)
    ---------------------------------------------------------------------------
    The rules behind the Sea Diva Overview. Pure functions, no network and no
@@ -329,15 +329,23 @@
 
      Marketplace titles are longer than the catalog. Fin and Monofin are the
      same word. Listing phrases such as "Ekor Mermaid" and "Fin Duyung" are
-     ignored. A size range (37-39) and a weight (0.5kg, 1kg) have to agree,
-     and the words after Variasi: have to be on that catalog row. Two rows
-     that still score the same are no match: the wrong SKU is worse than none.
-     Only rows with a store name or an http(s) link are indexed.
+     ignored. A size range (37-39) or a weight (0.5kg, 1kg) on the order has
+     to agree only when that catalog row itself carries a size or a weight,
+     which is also how rows that differ only by size stay apart (2 Dec 2026).
+     A row with no size token at all, one SKU per colour, is not blocked by
+     the order's 37-38. It still has to share a product word with the order.
+     A colour plus the word fin is not enough, or "Supplier Fin - Pink" would
+     take a Molchanovs line. Colour and the words after Variasi: still have
+     to be on that row. Two rows that still score the same are no match: the
+     wrong SKU is worse than none. Only rows with a store name or an http(s)
+     link are indexed.
   --------------------------------------------------------------------- */
   var STOP = { variasi: 1, variant: 1, size: 1, color: 1, colour: 1, design: 1, the: 1, and: 1, with: 1, 'for': 1, of: 1, a: 1 };
   var SIZEISH = { adult: 1, adults: 1, kids: 1, kid: 1, child: 1, children: 1, xs: 1, s: 1, m: 1, l: 1, xl: 1, xxl: 1 };
   var COLOUR = { black: 1, white: 1, gold: 1, silver: 1, purple: 1, pink: 1, blue: 1, red: 1, green: 1, yellow: 1,
                  coral: 1, orange: 1, teal: 1, navy: 1, brown: 1, grey: 1, gray: 1, sunset: 1, ocean: 1 };
+  /* monofin is normalised to fin. That word plus a colour is not a product. */
+  var GENERIC = { fin: 1, fins: 1 };
   function words(s) {
     var t = low(s)
       .replace(/&amp;/g, ' ')
@@ -462,8 +470,20 @@
 
     function blocked(info, p, must) {
       var n;
-      if ((info.sizes.length || p.sizes.length) && !sameList(info.sizes, p.sizes)) return true;
-      if ((info.weights.length || p.weights.length) && !sameList(info.weights, p.weights)) return true;
+      /* Size and weight agree only when this row carries them. An order
+         size does not block a row with no size token, provided the row
+         shares a product word and not only a colour plus "fin". A row that
+         does carry a size still refuses a different one, so 37-39 wins over
+         40-42 and 1kg does not take 0.5kg. */
+      if (p.sizes.length && !sameList(info.sizes, p.sizes)) return true;
+      if (p.weights.length && !sameList(info.weights, p.weights)) return true;
+      if ((info.sizes.length || info.weights.length) && !p.sizes.length && !p.weights.length) {
+        var distinctive = false;
+        info.tokens.forEach(function (w) {
+          if (p.has[w] && !isColour(w) && !GENERIC[w]) distinctive = true;
+        });
+        if (!distinctive) return true;
+      }
       if (info.colours.length && p.colours.length && !sameList(info.colours, p.colours)) return true;
       for (n = 0; n < info.variasi.length; n++) if (!p.has[info.variasi[n]]) return true;
       for (n = 0; n < p.variant.length; n++) if (!info.has[p.variant[n]]) return true;
