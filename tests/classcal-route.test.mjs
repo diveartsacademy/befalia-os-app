@@ -8,7 +8,7 @@ process.env.NOTION_TOKEN = 'nt';
 delete process.env.DAA_API_URL;
 process.env.DAA_API_KEY = 'daa';
 
-const { default: handler, gcalIds, cancelNotes, restoreNotes, cleanMove, movedDate } = await import('../api/classlog.js');
+const { default: handler, gcalIds, cancelNotes, restoreNotes, cleanMove, movedDate, classHint, relinkNotes } = await import('../api/classlog.js');
 const { TASKS_DB, witaDate } = await import('../api/tasks.js');
 const TODAY = witaDate();
 const plus = (n) => { const d = new Date(TODAY + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -68,6 +68,9 @@ await t('helpers: ids from notes, notes on cancel and restore', async () => {
   assert.equal(c, 'Cancelled in Befalia OS on 18 Oct 2026. Cakra. gcal:abc12');
   assert.equal(cancelNotes(c, '2026-10-19'), 'Cancelled in Befalia OS on 19 Oct 2026. Cakra. gcal:abc12', 'never two notes');
   assert.equal(restoreNotes(c), 'Cakra. gcal:abc12');
+  assert.deepEqual(classHint({ name: 'Teach: Naomi', date: { start: '2026-12-05T02:00:00.000Z', end: '2026-12-05T04:00:00.000Z' }, notes: 'From DiveArts Bali calendar' }),
+    { title: 'Teach: Naomi', date: '2026-12-05', start: '10:00', end: '12:00' });
+  assert.equal(relinkNotes('x gcal:oldid0001 y', [{ from: 'oldid0001', to: 'newid0001' }]), 'x gcal:newid0001 y');
 });
 
 await t('cancel: the calendar first, then the row is hidden (Parked) with a note', async () => {
@@ -168,6 +171,27 @@ await t('cleanMove and movedDate on their own', async () => {
   assert.deepEqual(cleanMove(timed, { date: '2026-10-26', start: '08:30', end: '10:00', endDate: 'x' }, '2026-10-18'), { date: '2026-10-26', start: '08:30', end: '10:00' });
   assert.deepEqual(movedDate({ date: '2026-10-26', start: '08:30', end: '10:00' }, 'Jakarta'), { start: '2026-10-26T08:30:00.000+07:00', end: '2026-10-26T10:00:00.000+07:00' });
   assert.throws(() => cleanMove(timed, { date: '2026-10-17', start: '08:30', end: '10:00' }, '2026-10-18'), /past/);
+});
+
+
+await t('a stale gcal id is sent with a date-and-title hint, and the notes are relinked when the sheet finds the live event', async () => {
+  page = mkPage({ notes: 'Cakra. gcal:deadid0001' });
+  sheetAnswer = (b) => ({
+    ok: true, op: b.op,
+    hint: b.hint,
+    relinked: [{ from: 'deadid0001', to: 'kidsserie1_20261205T000000Z' }],
+    warning: 'The calendar link was out of date. I found the class from its date and title and updated the link. Nothing else was guessed.',
+    events: [{ id: 'kidsserie1_20261205T000000Z', cal: 'Bali', relinked: true, asked: 'deadid0001' }],
+    calendar: null, deferred: 0, syncError: '',
+  });
+  const r = await run({ action: 'calendar', op: 'move', id: 'page-1', move: { date: plus(5), start: '10:00', end: '12:00' } });
+  assert.equal(r.s, 200, JSON.stringify(r.j));
+  const sent = sheetCalls()[0].body;
+  assert.deepEqual(sent.ids, ['deadid0001']);
+  assert.equal(sent.hint.title, 'Teach: Mermaid Class (Kids) · Regular class');
+  assert.equal(sent.hint.start, '10:00');
+  assert.equal(r.j.task.notes, 'Cakra. gcal:kidsserie1_20261205T000000Z');
+  assert.match(r.j.result.warning, /calendar link was out of date/);
 });
 
 console.log(n + ' passed');

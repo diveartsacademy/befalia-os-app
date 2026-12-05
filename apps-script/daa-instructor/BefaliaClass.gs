@@ -25,9 +25,14 @@
    op move     new date and times (timed class), or new first and last
                day (all-day block). Never to a day before today.
 
-   It refuses, before writing anything: an id that is not on the
-   DiveArts Bali or Jakarta calendar, an event that is part of a
-   repeating series, an event that is not a class, a managed event
+   It looks up a repeating-series day by its REST instance id
+   (<series>_<original start>, e.g. 4ekh..._20261205T000000Z) and changes
+   only that day. If the stored id is gone, it tries once to find the
+   event by the To-Do or OS_SCHEDULE date and title, relinks when there
+   is exactly one match, and says so. It refuses, before writing anything:
+   an id that is not on the DiveArts Bali or Jakarta calendar and cannot
+   be matched by date and title, a request that names a whole repeating
+   series (not one day), an event that is not a class, a managed event
    whose OS_SCHEDULE row is gone, moving a cancelled or finished class,
    and a move that changes a timed class into an all-day one or back.
    Nobody is invited to any event, so Google emails no one. Nothing
@@ -58,8 +63,50 @@ function bcAddDays_(ymd, n) {
   return d.getUTCFullYear() + '-' + ('0' + (d.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + d.getUTCDate()).slice(-2);
 }
 
-/** The event on either DiveArts calendar, by its id with or without @google.com. */
+/** A REST instance id of a repeating series: <seriesId>_<original start>, e.g. 4ekh..._20261205T000000Z
+    (or _20261205 for an all-day one). Google keeps it when one day of the series is moved or edited.
+    CalendarApp only knows the series iCalUID, so getEventById can never find such an id. */
+function bcInstanceParts_(bare) {
+  var m = /^([A-Za-z0-9]{5,100})_(\d{8})(?:T(\d{2})(\d{2})(\d{2})Z)?$/.exec(bcStr_(bare));
+  if (!m) return null;
+  var orig = m[3] ? new Date(Date.UTC(+m[2].slice(0, 4), +m[2].slice(4, 6) - 1, +m[2].slice(6, 8), +m[3], +m[4], +m[5]))
+                  : new Date(Date.UTC(+m[2].slice(0, 4), +m[2].slice(4, 6) - 1, +m[2].slice(6, 8), 12, 0, 0));
+  return { series: m[1], orig: orig, allDay: !m[3] };
+}
+
+/** One occurrence of a series, as a CalendarEvent that changes only that day.
+    Exactly one match or nothing: two matches never guess. */
+function bcFindInstance_(parts, bare) {
+  var keys = ['Bali', 'Jakarta'];
+  for (var i = 0; i < keys.length; i++) {
+    var first = scFindEvent(keys[i], parts.series + '@google.com') || scFindEvent(keys[i], parts.series);
+    if (!first) continue;
+    var cal = CalendarApp.getCalendarById(first.getOriginalCalendarId());
+    if (!cal) continue;
+    // Where the instance is now. The Advanced Calendar service gives it exactly; without it,
+    // look one day either side of the original start (a moved day stays near its old slot).
+    var centre = parts.orig, span = 36 * 3600000;
+    try {
+      if (typeof Calendar !== 'undefined' && Calendar.Events && Calendar.Events.get) {
+        var raw = Calendar.Events.get(first.getOriginalCalendarId(), bare);
+        var st = raw && raw.start && (raw.start.dateTime || raw.start.date);
+        if (st) { centre = new Date(st); span = 12 * 3600000; }
+      }
+    } catch (e) { /* fall back to the window */ }
+    var hits = cal.getEvents(new Date(centre.getTime() - span), new Date(centre.getTime() + span)).filter(function (e) {
+      return bcStr_(e.getId()).replace(/@google\.com$/i, '') === parts.series;
+    });
+    if (hits.length === 1) return { calKey: keys[i], ev: hits[0], instance: true };
+    if (hits.length > 1) throw new Error('Two days of the repeating class ' + parts.series + ' sit close together. Nothing changed. Change it on the calendar.');
+  }
+  return null;
+}
+
+/** The event on either DiveArts calendar, by its id with or without @google.com,
+    or by its REST instance id when it is one day of a repeating series. */
 function bcFind_(bare) {
+  var parts = bcInstanceParts_(bare);
+  if (parts) return bcFindInstance_(parts, bare);
   var keys = ['Bali', 'Jakarta'];
   for (var i = 0; i < keys.length; i++) {
     var ev = scFindEvent(keys[i], bare + '@google.com') || scFindEvent(keys[i], bare);
@@ -85,6 +132,104 @@ function bcMove_(p, today) {
   if (!bcRealDate_(last) || last < date) throw new Error('The last day has to be on or after the first day.');
   if (bcAddDays_(date, 31) < last) throw new Error('A class block can be at most a month long.');
   return { allDay: true, date: date, endDate: last };
+}
+
+
+/** Title as used to match a stale id back to the live event. */
+function bcNormTitle_(s) {
+  return bcStr_(s)
+    .replace(/^Teach:\s*/i, '')
+    .replace(/^(CANCELLED|MOVED TO [A-Z]+) · /, '')
+    .replace(/\s*·\s*\d{1,2}:\d{2}\s*(WITA|WIB)\s*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/** The DiveArts Bali or Jakarta calendar, by the id in SC.CAL if present, otherwise by its name. */
+function bcCal_(key) {
+  var meta = SC.CAL[key] || {};
+  var id = meta.id || meta.calendarId;
+  if (id) {
+    var c = CalendarApp.getCalendarById(id);
+    if (c) return c;
+  }
+  var name = key === 'Jakarta' ? 'DiveArts Jakarta' : 'DiveArts Bali';
+  var list = CalendarApp.getCalendarsByName(name);
+  return (list && list.length) ? list[0] : null;
+}
+
+function bcMissingMsg_(bare, hint) {
+  var extra = (hint && (hint.title || hint.date)) ? ' I also looked for it by its date and title.' : '';
+  return 'Calendar event ' + bare + ' is not on the DiveArts Bali or Jakarta calendar any more.' + extra + ' Nothing changed.';
+}
+
+/** True for a session the morning sync would copy: Befalia is the instructor, or a Regular class / all-day class block. */
+function bcIsClass_(ev) {
+  var title = ev.getTitle().replace(/^(CANCELLED|MOVED TO [A-Z]+) · /, '');
+  var desc = bcStr_(ev.getDescription());
+  if (/Instructor:\s*Befalia/i.test(desc)) return true;
+  if (/·\s*regular class\s*$/i.test(title)) return true;
+  if (ev.isAllDayEvent() && BC_CLASS_WORDS.test(title)) return true;
+  return false;
+}
+
+/** The live REST id of a found event, so a stale To-Do marker can be rewritten.
+    Falls back to CalendarApp's iCalUID when the Advanced Calendar service is off. */
+function bcLiveId_(hit) {
+  try {
+    if (typeof Calendar !== 'undefined' && Calendar.Events && Calendar.Events.list) {
+      var calId = hit.ev.getOriginalCalendarId();
+      var start = hit.ev.isAllDayEvent() ? hit.ev.getAllDayStartDate() : hit.ev.getStartTime();
+      var res = Calendar.Events.list(calId, {
+        timeMin: new Date(start.getTime() - 60000).toISOString(),
+        timeMax: new Date(start.getTime() + 60000).toISOString(),
+        maxResults: 10,
+        singleEvents: true
+      });
+      var items = (res && res.items) || [];
+      var title = hit.ev.getTitle();
+      var match = items.filter(function (it) { return it && it.summary === title && it.status !== 'cancelled'; });
+      if (match.length === 1 && match[0].id) return match[0].id;
+    }
+  } catch (e) { /* iCalUID is still enough to find a non-repeating event later */ }
+  return bcBare_(hit.ev.getId());
+}
+
+/** When the stored id is gone, find exactly one event by the To-Do or sheet row's date and title. */
+function bcFindByHint_(hint) {
+  var date = bcStr_(hint && hint.date);
+  var want = bcNormTitle_(hint && (hint.title || hint.name));
+  if (!bcRealDate_(date) || !want) return null;
+  var all = [];
+  var keys = ['Bali', 'Jakarta'];
+  for (var i = 0; i < keys.length; i++) {
+    var cal = bcCal_(keys[i]);
+    if (!cal) continue;
+    var tz = SC.CAL[keys[i]].tz;
+    var from = Utilities.parseDate(date + ' 00:00', tz, 'yyyy-MM-dd HH:mm');
+    var to = Utilities.parseDate(bcAddDays_(date, 1) + ' 00:00', tz, 'yyyy-MM-dd HH:mm');
+    cal.getEvents(from, to).forEach(function (e) {
+      var got = bcNormTitle_(e.getTitle());
+      if (!got) return;
+      if (got === want || got.indexOf(want) !== -1 || want.indexOf(got) !== -1) {
+        all.push({ calKey: keys[i], ev: e, instance: !!e.isRecurringEvent(), relinked: true });
+      }
+    });
+  }
+  if (all.length > 1) {
+    var hm = bcTime_(hint && hint.start);
+    if (hm) {
+      var tighter = all.filter(function (h) {
+        if (h.ev.isAllDayEvent()) return false;
+        return Utilities.formatDate(h.ev.getStartTime(), SC.CAL[h.calKey].tz, 'HH:mm') === hm;
+      });
+      if (tighter.length) all = tighter;
+    }
+  }
+  if (all.length === 1) return all[0];
+  if (all.length > 1) throw new Error('I found more than one class that could be this one on ' + date + '. Nothing changed. Fix the Google Calendar link in the To-Do notes, or change it on the calendar.');
+  return null;
 }
 
 function bcStamp_() { return Utilities.formatDate(new Date(), 'Asia/Makassar', 'd MMM yyyy HH:mm') + ' WITA'; }
@@ -134,6 +279,15 @@ function bcClassEdit_(p, actor) {
     var rows = byEv[bare] || [];
     if (rows.length > 1) throw new Error('Two OS_SCHEDULE rows point at the same calendar event (' + rows.map(function (x) { return bcStr_(x.osId); }).join(', ') + '). Nothing changed. Fix the sheet first.');
     var hit = bcFind_(bare);
+    var relinked = false;
+    if (!hit && rows.length) {
+      hit = bcFindByHint_({ title: bcStr_(rows[0].student) + ' ' + bcStr_(rows[0].session), date: bcStr_(rows[0].date), start: bcStr_(rows[0].start) });
+      if (hit) relinked = true;
+    }
+    if (!hit && !rows.length && ids.length === 1) {
+      hit = bcFindByHint_(p && p.hint);
+      if (hit) relinked = true;
+    }
     if (rows.length) {
       var row = rows[0], st = scNorm(row.status);
       if (op === 'move') {
@@ -142,21 +296,26 @@ function bcClassEdit_(p, actor) {
         if (mv.allDay) throw new Error('A student session needs a start and end time. Nothing changed.');
       }
       if (op === 'cancel' && /done|no_show/.test(st)) throw new Error(bcStr_(row.student) + ' ' + bcStr_(row.session) + ' is already ' + st + '. Nothing changed.');
-      managed.push({ id: bare, row: row, hit: hit });
+      managed.push({ id: bare, row: row, hit: hit, relinked: relinked });
       return;
     }
-    if (!hit) throw new Error('Calendar event ' + bare + ' is not on the DiveArts Bali or Jakarta calendar any more. Nothing changed.');
+    if (!hit) throw new Error(bcMissingMsg_(bare, p && p.hint));
     var ev = hit.ev, desc = bcStr_(ev.getDescription());
     if (/Managed from OS_SCHEDULE row/i.test(desc)) throw new Error('"' + ev.getTitle() + '" belongs to an OS_SCHEDULE row that no longer holds its Event ID. Nothing changed. Fix it on the /academy Schedule screen.');
-    if (ev.isRecurringEvent()) throw new Error('"' + ev.getTitle() + '" is part of a repeating series, which this does not change. Nothing changed.');
     var title = ev.getTitle().replace(/^(CANCELLED|MOVED TO [A-Z]+) · /, '');
-    var isClass = /·\s*regular class\s*$/i.test(title) || (ev.isAllDayEvent() && BC_CLASS_WORDS.test(title));
-    if (!isClass) throw new Error('"' + ev.getTitle() + '" does not look like a class. Nothing changed.');
+    var parts = bcInstanceParts_(bare);
+    if (hit.instance || ev.isRecurringEvent()) {
+      // One named day is allowed (only that day changes). A request that names the
+      // whole series is still refused, so the rest of the Saturdays stay put.
+      if (!hit.instance) throw new Error('"' + ev.getTitle() + '" is part of a repeating series, which this does not change. Nothing changed.');
+      if (parts && byEv[parts.series]) throw new Error('"' + ev.getTitle() + '" belongs to an OS_SCHEDULE row. Nothing changed. Fix it on the /academy Schedule screen.');
+    }
+    if (!bcIsClass_(ev)) throw new Error('"' + ev.getTitle() + '" does not look like a class. Nothing changed.');
     if (op === 'move') {
       if (ev.getTitle().indexOf('CANCELLED') === 0) throw new Error('"' + title + '" is cancelled. Restore it first, then move it. Nothing changed.');
       if (ev.isAllDayEvent() !== mv.allDay) throw new Error(mv.allDay ? '"' + title + '" has times. Give a start and end time.' : '"' + title + '" is an all-day block. Give the first and last day, no times.');
     }
-    direct.push({ id: bare, hit: hit, title: title });
+    direct.push({ id: bare, hit: hit, title: title, relinked: relinked });
   });
 
   // 2. Classes with an OS_SCHEDULE row: one save, the same path as /academy Schedule.
@@ -212,13 +371,28 @@ function bcClassEdit_(p, actor) {
   });
 
   var cal = save && save.calendar;
+  var relinks = [];
+  function remember(item) {
+    if (!item || !item.relinked || !item.hit) return;
+    var live = bcLiveId_(item.hit);
+    if (live && live !== item.id) relinks.push({ from: item.id, to: live });
+  }
+  managed.forEach(remember);
+  direct.forEach(remember);
+  var warning = relinks.length ? 'The calendar link was out of date. I found the class from its date and title and updated the link. Nothing else was guessed.' : '';
   return {
     ok: errors.length === 0, op: op, by: bcStr_(actor),
     error: errors.length ? 'Not every calendar event changed: ' + errors.join('; ') : undefined,
     managed: managed.length, changed: changes.length, direct: direct.length,
     calendar: cal || null, syncError: (save && save.syncError) || '',
     deferred: (cal && cal.deferred) || 0,
-    events: ids.map(bcState_)
+    relinked: relinks, warning: warning,
+    events: ids.map(function (id) {
+      var link = relinks.filter(function (r) { return r.from === id; })[0];
+      var st = bcState_(link ? link.to : id);
+      if (link) { st.asked = id; st.relinked = true; st.id = link.to; }
+      return st;
+    })
   };
 }
 
