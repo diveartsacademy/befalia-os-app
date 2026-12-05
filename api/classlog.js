@@ -185,6 +185,36 @@ export function gcalIds(notes) {
 }
 export function calOf(t) { return /DiveArts Jakarta/i.test(String((t && t.notes) || '')) ? 'Jakarta' : 'Bali'; }
 export const OFFSET = { Bali: '+08:00', Jakarta: '+07:00' };
+function pad2(n) { return (n < 10 ? '0' : '') + n; }
+/** Date and start/end in the class's own zone, plus the title, so the sheet service can relink a stale gcal id. */
+export function classHint(t) {
+  const title = String((t && t.name) || '');
+  const start = t && t.date && t.date.start ? String(t.date.start) : '';
+  if (!start) return { title, date: '', start: '', end: '' };
+  if (start.length === 10) return { title, date: start, start: '', end: '' };
+  const off = OFFSET[calOf(t)] || OFFSET.Bali;
+  const ms = Date.parse(start);
+  if (!Number.isFinite(ms)) return { title, date: start.slice(0, 10), start: '', end: '' };
+  const shift = (iso) => {
+    const tms = Date.parse(iso);
+    if (!Number.isFinite(tms)) return { date: '', time: '' };
+    const sign = off[0] === '-' ? -1 : 1;
+    const oh = Number(off.slice(1, 3)) || 0, om = Number(off.slice(4, 6)) || 0;
+    const d = new Date(tms + sign * (oh * 60 + om) * 60000);
+    return { date: d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate()), time: pad2(d.getUTCHours()) + ':' + pad2(d.getUTCMinutes()) };
+  };
+  const s = shift(start);
+  const e = t.date && t.date.end ? shift(String(t.date.end)) : { date: s.date, time: '' };
+  return { title, date: s.date, start: s.time, end: e.time };
+}
+export function relinkNotes(notes, relinks) {
+  let out = String(notes || '');
+  (Array.isArray(relinks) ? relinks : []).forEach((r) => {
+    const from = r && r.from, to = r && r.to;
+    if (from && to && from !== to) out = out.replace('gcal:' + from, 'gcal:' + to);
+  });
+  return out;
+}
 const prettyDay = (ymd) => { const [y, m, d] = ymd.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }); };
 export function cancelNotes(notes, today) { return CANCEL_NOTE + prettyDay(today) + '. ' + String(notes || '').replace(CANCEL_RE, ''); }
 export function restoreNotes(notes) { return String(notes || '').replace(CANCEL_RE, ''); }
@@ -283,16 +313,20 @@ export default async function handler(req, res) {
       if (ids.length > 12) throw bad('This class holds more than 12 calendar events. Change it on the /academy Schedule screen.', 409);
       const mv = op === 'move' ? cleanMove(t, body.move, today) : null;
       if (!process.env.DAA_API_KEY) throw bad('Not connected yet: DAA_API_KEY needs to be added in Vercel. Nothing changed.', 503);
-      const out = await sheet({ action: 'classCalEdit', op, ids, ...(mv ? { move: mv } : {}) });
+      const hint = classHint(t);
+      const out = await sheet({ action: 'classCalEdit', op, ids, hint, ...(mv ? { move: mv } : {}) });
       const cal = (out.events || []).map((e) => e && e.cal).find(Boolean) || calOf(t);
       const props = {};
-      if (op === 'cancel') { props['Status'] = { select: { name: 'Parked' } }; props['Notes'] = { rich_text: rt(cancelNotes(t.notes, today)) }; }
-      if (op === 'restore') { props['Status'] = { select: { name: 'To do' } }; props['Notes'] = { rich_text: rt(restoreNotes(t.notes)) }; }
+      let notes = t.notes;
+      if (out.relinked && out.relinked.length) notes = relinkNotes(notes, out.relinked);
+      if (op === 'cancel') { props['Status'] = { select: { name: 'Parked' } }; notes = cancelNotes(notes, today); props['Notes'] = { rich_text: rt(notes) }; }
+      else if (op === 'restore') { props['Status'] = { select: { name: 'To do' } }; notes = restoreNotes(notes); props['Notes'] = { rich_text: rt(notes) }; }
+      else if (notes !== t.notes) props['Notes'] = { rich_text: rt(notes) };
       if (op === 'move') props['Date'] = { date: movedDate(mv, cal) };
       let pg;
       try { pg = await notion('/pages/' + nid(body.id), H, { method: 'PATCH', body: { properties: props } }); }
       catch (e) { throw bad('The calendar changed, but the To-Do row did not (' + e.message + '). The 05:54 sync will catch it up; nothing needs redoing.', 502); }
-      res.status(200).json({ today, task: mapPage(pg), result: { op, calendar: out.calendar || null, deferred: out.deferred || 0, syncError: out.syncError || '', events: out.events || [] } });
+      res.status(200).json({ today, task: mapPage(pg), result: { op, calendar: out.calendar || null, deferred: out.deferred || 0, syncError: out.syncError || '', warning: out.warning || '', relinked: out.relinked || [], events: out.events || [] } });
       return;
     }
 
