@@ -404,6 +404,11 @@ await t('the screen, the shell, and the function cap stay on the existing path',
   assert.equal(panel.includes('make.com'), false);
   assert.equal(panel.includes('sendPrompt'), false);
   assert.equal(panel.includes('console.'), false);
+  assert.match(panel, /#relate-root \.card\{animation:none/);
+  assert.match(panel, /#relate-root \.rp-steps li\{font-size:13px/);
+  assert.equal(panel.includes("#relate-root .rp-steps li{font-size:11px;color:var(--dim)"), false);
+  assert.equal(panel.includes('background:rgba(4,18,29'), false);
+  assert.match(panel, /#relate-root \.fld::placeholder\{color:#d5ebf6/);
   assert.equal(route.includes('console.'), false);
   assert.equal(pure.includes('console.'), false);
   assert.equal(/sk-ant-|ntn_|secret_/.test(panel + route + pure), false);
