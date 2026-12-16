@@ -1,7 +1,8 @@
 {
   "rewrites": [
     { "source": "/api/social", "destination": "/api/notion?social=1" },
-    { "source": "/api/food", "destination": "/api/notion?food=1" }
+    { "source": "/api/food", "destination": "/api/notion?food=1" },
+    { "source": "/api/relate", "destination": "/api/notion?relate=1" }
   ],
   "crons": [
     {

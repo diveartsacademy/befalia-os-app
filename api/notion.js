@@ -5,6 +5,7 @@
 import { requireKey } from './_auth.js';
 import socialHandler from './_social-route.js';
 import foodHandler from './_food-route.js';
+import relateHandler from './_relate-route.js';
 
 // The personal social desk and the food log share this function. Hobby allows
 // 12 functions and this app is already at 12, so /api/social and /api/food
@@ -17,6 +18,16 @@ export function isSocialRequest(req) {
   let body = req && req.body;
   if (typeof body === 'string') { try { body = JSON.parse(body || '{}'); } catch (e) { body = null; } }
   return !!(body && body.social === true);
+}
+
+export function isRelateRequest(req) {
+  const q = (req && req.query) || {};
+  if (q.relate === '1' || q.relate === 1 || q.relate === true) return true;
+  const url = String((req && req.url) || '');
+  if (url.indexOf('/api/relate') !== -1 || url.indexOf('relate=1') !== -1) return true;
+  let body = req && req.body;
+  if (typeof body === 'string') { try { body = JSON.parse(body || '{}'); } catch (e) { body = null; } }
+  return !!(body && body.relate === true);
 }
 
 export function isFoodRequest(req) {
@@ -32,6 +43,7 @@ export function isFoodRequest(req) {
 export default async function handler(req, res) {
   if (isSocialRequest(req)) return socialHandler(req, res);
   if (isFoodRequest(req)) return foodHandler(req, res);
+  if (isRelateRequest(req)) return relateHandler(req, res);
   if (req.method !== 'POST') { res.status(405).json({ error: 'POST only' }); return; }
   // This route holds the Notion token for the whole personal OS. Unauthenticated
   // it lets anyone with the URL read and write every page the token can reach.
