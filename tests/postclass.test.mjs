@@ -97,6 +97,8 @@ await t('task name and notes carry the step, the class and the day', () => {
 
 /* ---------- the route ---------- */
 let pages, sheetRows, calls, created;
+// The live Tasks database on 16 Dec 2026 had no "After class" option.
+let SECTION_OPTIONS = ['Schedule', 'Classes', 'Trips'];
 const rt = (s) => [{ plain_text: s, text: { content: s } }];
 const page = (x) => ({ id: x.id, parent: { database_id: TASKS_DB }, created_time: '', last_edited_time: '', url: '', properties: {
   Name: { title: rt(x.name) }, Section: { select: x.section ? { name: x.section } : null }, Type: { select: { name: x.type || 'Task' } },
@@ -106,7 +108,13 @@ const page = (x) => ({ id: x.id, parent: { database_id: TASKS_DB }, created_time
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url); const body = init.body ? JSON.parse(init.body) : null;
   calls.push({ u, method: init.method || 'GET', body });
-  if (u === 'https://api.notion.com/v1/databases/' + TASKS_DB + '/query') return new Response(JSON.stringify({ results: pages.map(page), has_more: false }));
+  if (u === 'https://api.notion.com/v1/databases/' + TASKS_DB + '/query') {
+    // Like Notion: filtering a select by an option that does not exist is a 400.
+    const opts = body && body.filter && body.filter.and && body.filter.and[0] && body.filter.and[0].or || [];
+    const missing = opts.find((f) => f.select && f.property === 'Section' && !SECTION_OPTIONS.includes(f.select.equals));
+    if (missing) return new Response(JSON.stringify({ object: 'error', status: 400, message: 'select option "' + missing.select.equals + '" not found for property "Section".' }), { status: 400 });
+    return new Response(JSON.stringify({ results: pages.map(page), has_more: false }));
+  }
   if (u === 'https://api.notion.com/v1/pages' && init.method === 'POST') {
     const p = body.properties; const x = { id: 'new' + (++created), name: p.Name.title[0].text.content, section: p.Section.select.name, notes: p.Notes.rich_text[0].text.content, done: p.Done.checkbox, date: p.Date.date };
     pages.push(x); return new Response(JSON.stringify(page(x)));
@@ -208,6 +216,24 @@ await t('a script without PostClass.gs gives a clear message', async () => {
   globalThis.fetch = save;
   assert.equal(r.s, 503);
   assert.match(r.j.error, /PostClass\.gs still has to be deployed/);
+});
+
+await t('reads still work when the Section option "After class" does not exist yet', async () => {
+  reset();
+  if (!afterStart) return;
+  const g = await run('GET');
+  assert.equal(g.s, 200, JSON.stringify(g.j));
+  const q = calls.find((c) => c.u.endsWith('/query'));
+  assert.ok(!JSON.stringify(q.body.filter).includes('"After class"'), 'the query must not filter by the Section option');
+  const s = await run('POST', { action: 'sync' });
+  assert.equal(s.s, 200, JSON.stringify(s.j));
+  assert.equal(s.j.created, 5);
+  // Once the option exists, the created step tasks are still matched on the next sync.
+  SECTION_OPTIONS = SECTION_OPTIONS.concat(['After class']);
+  const again = await run('POST', { action: 'sync' });
+  SECTION_OPTIONS = ['Schedule', 'Classes', 'Trips'];
+  assert.equal(again.s, 200, JSON.stringify(again.j));
+  assert.equal(again.j.created, 0);
 });
 
 console.log(n + ' passed');
