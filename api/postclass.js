@@ -57,7 +57,10 @@ async function recentTasks(today, H) {
   let cursor;
   for (let i = 0; i < 10; i++) {
     const body = { page_size: 100, filter: { and: [
-      { or: [{ property: 'Section', select: { equals: 'Classes' } }, { property: 'Section', select: { equals: SECTION } }] },
+      // Step tasks are found by their notes marker, not by Section "After class":
+      // Notion rejects a select filter whose option does not exist yet (16 Dec 2026,
+      // the option had never been created, so every read failed with 502).
+      { or: [{ property: 'Section', select: { equals: 'Classes' } }, { property: 'Notes', rich_text: { contains: 'postclass:' } }] },
       { property: 'Date', date: { on_or_after: from } },
     ] } };
     if (cursor) body.start_cursor = cursor;
@@ -72,7 +75,7 @@ async function recentTasks(today, H) {
 async function load(today, H) {
   const tasks = await recentTasks(today, H);
   const classes = classesFrom(tasks, { today, nowMs: Date.now(), gcalIds });
-  const stepTasks = tasks.filter((t) => t.section === SECTION);
+  const stepTasks = tasks.filter((t) => t.section === SECTION || !!stepOfNotes(t.notes));
   let rows = [];
   if (classes.length) rows = (await sheet({ action: 'postClassRead', keys: Array.from(new Set(classes.map((c) => c.key))) })).rows || [];
   return { classes, plan: planPostClass(classes, rows, stepTasks) };
