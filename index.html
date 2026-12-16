@@ -661,7 +661,7 @@ const ROUTES={
   Decision:{id:'3a2eb411ed7a81f98819f9cc3b054562',icon:'🧩',label:'Decisions'},
   Problem:{id:'3a2eb411ed7a81f98819f9cc3b054562',icon:'🧩',label:'Decisions'},
   Finance:{id:'3a2eb411ed7a814abbaac4cf8a05c80f',icon:'💰',label:'Personal Finance'},
-  Reflection:{id:'39eeb411ed7a81fcba99efa6066168b7',icon:'📓',label:'Journal'},
+  Reflection:{id:'438eb411ed7a81268c58cd28faa0fa8d',icon:'📓',label:'Journal'},
 };
 
 /* ---------- tabs ---------- */
@@ -2859,7 +2859,7 @@ function watchCards(){addCardTools();try{new MutationObserver(scheduleCardTools)
   await Promise.all(ROOM.map(r=>renderFeed(r,'room')));
   // Personality, medals, film, numbers, kind words and gallery are drawn by aboutme-panel.js.
   renderArea({icon:'👑',title:'High Value Woman notes',id:'39deb411ed7a81c38bade41e5ae70a23'},'aboutme');
-  renderArea({icon:'📓',title:'My Journals',id:'39eeb411ed7a81fcba99efa6066168b7'},'aboutme');
+  renderArea({icon:'📓',title:'My Journals',id:'438eb411ed7a81268c58cd28faa0fa8d'},'aboutme');
   loadDay();
   watchCards();
 })();
