@@ -14,7 +14,8 @@ const P = ctx.window.__meParse;
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
 let n = 0;
-const t = (name, fn) => { fn(); n++; console.log('ok', n, name); };
+const queue = [];
+const t = (name, fn) => { queue.push([name, fn]); };
 
 t('impact: years since, plus signs, lists and the Netflix line', () => {
   const s = plain(P.parseImpact('Dancing since: 2009 (\\~16 years)\nMermaid performer since: \\~2016\nCertifications: 18+\nCountries: 8+ (USA, China)\nCrew size: 13+ years\nNetflix feature: MerPeople\n*a note in italics*', 2026)
@@ -94,4 +95,85 @@ t('birth chart: placements, retrograde, houses, longitude, balance and aspects',
   assert.deepEqual(plain(P.parseChart('## Other\n- Sun: Pisces 2°03\'')).placements, [], 'only the Birth Chart section counts');
 });
 
+/* art() is the only preloader: it does `new Image()` and sets im.src = IMG[k].
+   Every path in that map must exist, and a rendered page must not ask for a
+   file that is not in the repo (hero.jpg and portrait.jpg never were). */
+function preloadPaths(src) {
+  const m = src.match(/var IMG = \{([^}]*)\}/);
+  assert.ok(m, 'IMG preload map');
+  return [...m[1].matchAll(/['"](\/img\/aboutme\/[^'"]+)['"]/g)].map((x) => x[1]);
+}
+
+t('art preload: every /img/aboutme path exists, missing hero and portrait are not requested', async () => {
+  const paths = preloadPaths(SRC);
+  assert.ok(paths.includes('/img/aboutme/film.jpg'), 'film poster texture stays in the preload list');
+  for (const p of paths) {
+    assert.equal(fs.existsSync(new URL('..' + p, import.meta.url)), true, p + ' is preloaded but missing from the repo');
+  }
+  assert.equal(paths.includes('/img/aboutme/hero.jpg'), false);
+  assert.equal(paths.includes('/img/aboutme/portrait.jpg'), false);
+
+  const requested = [];
+  const painted = [];
+  class FakeImage {
+    constructor() { this.onload = null; this.onerror = null; }
+    set src(v) {
+      requested.push(v);
+      const ok = fs.existsSync(new URL('..' + v, import.meta.url));
+      queueMicrotask(() => { if (ok && this.onload) this.onload(); else if (!ok && this.onerror) this.onerror(); });
+    }
+  }
+  const root = {
+    innerHTML: '',
+    querySelectorAll(sel) {
+      const m = String(sel).match(/data-art="([^"]+)"/);
+      if (!m || !this.innerHTML.includes('data-art="' + m[1] + '"')) return [];
+      const style = {};
+      return [{
+        get style() { return style; },
+        set style(v) { Object.assign(style, v); }
+      }];
+    },
+    querySelector(sel) {
+      if (sel === '[data-portrait]' && this.innerHTML.includes('data-portrait')) {
+        return { replaceWith(node) { painted.push(node && node.src); } };
+      }
+      return null;
+    }
+  };
+  const byId = {};
+  const document = {
+    addEventListener() {},
+    createElement() { return { id: '', textContent: '', className: '', alt: '', src: '' }; },
+    getElementById(id) { return id === 'me-root' ? root : (byId[id] || null); },
+    head: { appendChild(node) { if (node && node.id) byId[node.id] = node; } }
+  };
+  const box = {
+    window: {},
+    document,
+    Image: FakeImage,
+    fetchNotion() {
+      return Promise.resolve({ text: '<content>## Film & TV\n- "Deep" — Netflix documentary series (Cast, 2023)</content>' });
+    }
+  };
+  vm.createContext(box);
+  vm.runInContext(SRC, box);
+  box.window.meOpen();
+  await new Promise((r) => setTimeout(r, 50));
+
+  assert.deepEqual(requested, ['/img/aboutme/film.jpg']);
+  for (const p of requested) {
+    assert.equal(fs.existsSync(new URL('..' + p, import.meta.url)), true, p + ' was requested but is not in the repo');
+  }
+  assert.equal(painted.length, 0, 'the B initial is not replaced when portrait.jpg is absent');
+  assert.match(root.innerHTML, /data-art="hero"/);
+  assert.match(root.innerHTML, /data-portrait>B</);
+  assert.doesNotMatch(root.innerHTML, /\/img\/aboutme\/(?:hero|portrait)\.jpg/);
+});
+
+for (const [name, fn] of queue) {
+  await fn();
+  n++;
+  console.log('ok', n, name);
+}
 console.log(n + ' passed');
