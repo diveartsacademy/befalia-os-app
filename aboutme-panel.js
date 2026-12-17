@@ -18,8 +18,11 @@
                          its reading, and the key aspects
      Kind Words          quote cards
      Gallery             her photos: any photo she adds to the Notion page
-   A photo added to any of these pages in Notion shows. The hero uses the
-   first photo in Gallery, or /img/aboutme/portrait.jpg, or her initial.
+   A photo added to any of these pages in Notion shows. The portrait is the
+   first photo in Gallery, or her initial. Local files are requested only
+   when listed in IMG below (film.jpg today). hero.jpg and portrait.jpg were
+   never in the repo, so they are not requested; the painted gradient and the
+   "B" stay. Add the file under img/aboutme/ and its path to IMG to use it.
    Private mode blurs the personality and kind words like other cards.
    --------------------------------------------------------------------------- */
 (function () {
@@ -33,7 +36,10 @@
     gallery: '3a2eb411ed7a81aba6caf53124b39333',
     personality: '3a2eb411ed7a81d694b7d9b1dbaa32f6'
   };
-  var IMG = { hero: '/img/aboutme/hero.jpg', portrait: '/img/aboutme/portrait.jpg', film: '/img/aboutme/film.jpg' };
+  /* art() preloads only this map, and only for a slot that is on the page.
+     film.jpg is the poster texture. hero and portrait are omitted until the
+     files exist, so the browser never asks for them. */
+  var IMG = { film: '/img/aboutme/film.jpg' };
   var S = { md: {}, err: {}, loading: false, loaded: false, medalTab: 'all' };
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
