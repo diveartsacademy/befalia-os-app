@@ -1,0 +1,748 @@
+// Befa's Kitchen (28 Dec 2026).
+//
+// Underscore prefix: Vercel does not deploy this as its own function.
+// Hobby allows 12, and this app is already at 12. api/notion.js calls this
+// when the request is marked kitchen=1. /api/kitchen rewrites here.
+//
+//   GET ?check=1   counts only. Does not create the database. No recipe text.
+//   GET            the kitchen desk. Needs the OS key. Does not create.
+//   POST bootstrap first signed-in setup: creates the database and seeds
+//                  the starter recipes as To Try. Does not invent history.
+//
+// Kitchen text is not written to the log. AI uses ANTHROPIC_API_KEY.
+// A missing key leaves Ask My Chef on the local rules.
+import { requireKey } from './_auth.js';
+import {
+  DB_TITLE, KITCHEN_PAGE, databaseSchema, chooseDb, witaDate, witaStamp, notionUrl,
+  fail, clip, uid, toProperties, mapPage, blocksFromBody, textFromBlocks, parseBody,
+  defaultPrefs, cleanPrefs, seedHumanRecipes, seedKaiRecipes, presentRecipe,
+  scaleRecipe, estimateNutrition, healthBadges, sugarAwareness, kaiScreen,
+  kaiPortionAdvice, buildShoppingList, shoppingWhatsApp, cookbookHtml, recipeHtml,
+  canPromoteToMaster, applyStatus, snapshotVersion, compareVersions, cleanLog,
+  parseNaturalLanguage, dailyRecommendations, whatCanICook, dashboardStats,
+  humanNutritionTotal, kaiNutritionTotal, lighterVersion, emptyKaiProfile, counts,
+  STATUSES,
+} from './_kitchen.js';
+
+const NOTION = 'https://api.notion.com/v1';
+const DB_VERSION = '2022-06-28';
+const MODEL = 'claude-haiku-4-5-20251001';
+
+let dbCache = null;
+export function resetDbCache() { dbCache = null; }
+
+function nid(s) { return String(s || '').replace(/-/g, ''); }
+
+function send(res, status, body) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
+  res.status(status).json(body);
+}
+
+function publicError(e) {
+  if (e && e.public && e.message) return e.message;
+  return 'Something went wrong.';
+}
+
+function tokenOrThrow() {
+  const token = process.env.NOTION_TOKEN;
+  if (!token) throw fail('NOTION_TOKEN env var is not set in Vercel', 500);
+  return token;
+}
+
+function headers(json) {
+  const h = { Authorization: 'Bearer ' + tokenOrThrow(), 'Notion-Version': DB_VERSION };
+  if (json) h['Content-Type'] = 'application/json';
+  return h;
+}
+
+function aiOn() { return !!process.env.ANTHROPIC_API_KEY; }
+
+function capLimit() {
+  const n = parseInt(process.env.KITCHEN_DAILY_CAP || '20', 10);
+  if (!Number.isFinite(n)) return 20;
+  return Math.max(1, Math.min(50, n));
+}
+
+async function notion(path, H, opts = {}) {
+  let r;
+  try {
+    r = await fetch(NOTION + path, {
+      method: opts.method || 'GET',
+      headers: H,
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+  } catch (e) {
+    throw fail('Notion could not be reached', 502);
+  }
+  let d = {};
+  try { d = await r.json(); } catch (e) { d = {}; }
+  if (!r.ok || d.object === 'error') {
+    throw fail(d.code === 'object_not_found'
+      ? 'Notion says the Health page or the Kitchen database is not shared with the Befalia OS integration.'
+      : 'Notion could not keep that. Nothing else was changed.', 502);
+  }
+  return d;
+}
+
+async function listChildren(H) {
+  const blocks = [];
+  let cursor = null;
+  for (let i = 0; i < 10; i++) {
+    const url = '/blocks/' + KITCHEN_PAGE + '/children?page_size=100' + (cursor ? '&start_cursor=' + encodeURIComponent(cursor) : '');
+    const d = await notion(url, H);
+    for (const b of d.results || []) blocks.push(b);
+    if (!d.has_more) break;
+    cursor = d.next_cursor;
+  }
+  return blocks;
+}
+
+async function resolveDb(H, { create }) {
+  const envId = nid(process.env.KITCHEN_DB_ID);
+  if (envId) return envId;
+  if (dbCache) return dbCache;
+  const found = chooseDb(await listChildren(H));
+  if (found) { dbCache = found; return found; }
+  if (!create) return null;
+  const d = await notion('/databases', H, {
+    method: 'POST',
+    body: {
+      parent: { type: 'page_id', page_id: KITCHEN_PAGE },
+      title: [{ type: 'text', text: { content: DB_TITLE } }],
+      properties: databaseSchema(),
+    },
+  });
+  dbCache = nid(d.id);
+  return dbCache;
+}
+
+async function readRows(db, H) {
+  const out = [];
+  let cursor;
+  for (let i = 0; i < 30; i++) {
+    const body = { page_size: 100 };
+    if (cursor) body.start_cursor = cursor;
+    const d = await notion('/databases/' + db + '/query', H, { method: 'POST', body });
+    for (const pg of d.results || []) {
+      if (pg.archived || pg.in_trash) continue;
+      if (nid((pg.parent || {}).database_id) && nid(pg.parent.database_id) !== nid(db)) continue;
+      out.push(mapPage(pg));
+    }
+    if (!d.has_more) break;
+    cursor = d.next_cursor;
+  }
+  return out;
+}
+
+async function readBlocks(id, H) {
+  const blocks = [];
+  let cursor = null;
+  for (let i = 0; i < 10; i++) {
+    const url = '/blocks/' + id + '/children?page_size=100' + (cursor ? '&start_cursor=' + encodeURIComponent(cursor) : '');
+    const d = await notion(url, H);
+    for (const b of d.results || []) blocks.push(b);
+    if (!d.has_more) break;
+    cursor = d.next_cursor;
+  }
+  return blocks;
+}
+
+async function clearChildren(id, H) {
+  const blocks = await readBlocks(id, H);
+  for (const b of blocks) {
+    if (!b.id || b.type === 'child_page' || b.type === 'child_database') continue;
+    await notion('/blocks/' + b.id, H, { method: 'DELETE' });
+  }
+}
+
+async function appendChildren(id, blocks, H) {
+  for (let i = 0; i < blocks.length; i += 90) {
+    await notion('/blocks/' + id + '/children', H, { method: 'PATCH', body: { children: blocks.slice(i, i + 90) } });
+  }
+}
+
+async function writeBody(id, obj, H, fresh) {
+  const blocks = blocksFromBody(obj);
+  if (!fresh) await clearChildren(id, H);
+  if (blocks.length) await appendChildren(id, blocks, H);
+}
+
+async function createRow(row, body, db, H) {
+  const pg = await notion('/pages', H, {
+    method: 'POST',
+    body: {
+      parent: { database_id: db },
+      properties: toProperties(row),
+      children: blocksFromBody(body).slice(0, 90),
+    },
+  });
+  const summary = mapPage(pg);
+  const rest = blocksFromBody(body).slice(90);
+  if (rest.length) await appendChildren(summary.notionId, rest, H);
+  return summary;
+}
+
+async function updateRow(summary, row, body, db, H) {
+  const pg = await notion('/pages/' + summary.notionId, H);
+  const parent = nid((pg.parent || {}).database_id);
+  if (!parent || parent !== nid(db)) throw fail('That page is not in Befa\'s Kitchen', 403);
+  await notion('/pages/' + summary.notionId, H, { method: 'PATCH', body: { properties: toProperties(row) } });
+  await writeBody(summary.notionId, body, H, false);
+}
+
+async function loadBody(summary, H) {
+  const blocks = await readBlocks(summary.notionId, H);
+  return parseBody(textFromBlocks(blocks)) || {};
+}
+
+async function loadState(db, H, prefs) {
+  const rows = db ? await readRows(db, H) : [];
+  const state = {
+    recipes: [], versions: [], logs: [], plans: [], shops: [], pantry: [],
+    prefs: defaultPrefs(), kai: emptyKaiProfile(), kaiLogs: [], recos: [],
+    purchases: [], waste: [], undos: [],
+  };
+  for (const row of rows) {
+    if (row.archived && row.kind !== 'Recipe') continue;
+    const body = await loadBody(row, H);
+    if (row.kind === 'Recipe') state.recipes.push(Object.assign({ notionId: row.notionId }, body));
+    else if (row.kind === 'Version') state.versions.push(Object.assign({ notionId: row.notionId, recipeId: body.recipeId || row.recipeId }, body));
+    else if (row.kind === 'Log') state.logs.push(Object.assign({ notionId: row.notionId }, body));
+    else if (row.kind === 'Plan') state.plans.push(Object.assign({ notionId: row.notionId }, body));
+    else if (row.kind === 'Shop') state.shops.push(Object.assign({ notionId: row.notionId }, body));
+    else if (row.kind === 'Pantry') state.pantry.push(Object.assign({ notionId: row.notionId }, body));
+    else if (row.kind === 'Prefs') state.prefs = cleanPrefs(body);
+    else if (row.kind === 'Kai') state.kai = Object.assign(emptyKaiProfile(), body);
+    else if (row.kind === 'KaiLog') state.kaiLogs.push(Object.assign({ notionId: row.notionId }, body));
+    else if (row.kind === 'Reco') state.recos.push(Object.assign({ notionId: row.notionId }, body));
+    else if (row.kind === 'Purchase') state.purchases.push(Object.assign({ notionId: row.notionId }, body));
+    else if (row.kind === 'Waste') state.waste.push(Object.assign({ notionId: row.notionId }, body));
+    else if (row.kind === 'Undo') state.undos.push(Object.assign({ notionId: row.notionId }, body));
+  }
+  const p = cleanPrefs(prefs || state.prefs);
+  state.prefs = p;
+  state.recipes = state.recipes.map((r) => presentRecipe(r, p));
+  return { rows, state };
+}
+
+function findRow(rows, kind, id) {
+  return (rows || []).find((r) => r.kind === kind && (r.recipeId === id || (r.title && r.title === id)));
+}
+
+function deskPayload(state, db, extra) {
+  const today = witaDate();
+  const reco = (state.recos || []).find((r) => r.day === today) || dailyRecommendations(state, today, state.prefs);
+  return Object.assign({
+    ok: true,
+    ai: aiOn(),
+    needsSetup: !db,
+    today,
+    prefs: state.prefs,
+    recipes: state.recipes,
+    versions: state.versions,
+    logs: state.logs,
+    plans: state.plans,
+    shops: state.shops,
+    pantry: state.pantry,
+    kai: state.kai,
+    kaiLogs: state.kaiLogs,
+    reco,
+    purchases: state.purchases,
+    waste: state.waste,
+    stats: dashboardStats(state),
+    notion: { database: db ? notionUrl(db) : null },
+    schedule: {
+      dailyRefreshConfigured: false,
+      note: 'A morning refresh is not active. Recommendations are stored for the WITA day when Kitchen is opened.',
+    },
+  }, extra || {});
+}
+
+async function saveKind(db, H, rows, kind, id, title, body, extra) {
+  const rowMeta = Object.assign({
+    kind, id, recipeId: (body && body.recipeId) || id, title, name: title,
+    status: (extra && extra.status) || 'To Try',
+    audience: (extra && extra.audience) || 'Human',
+    when: (extra && extra.when) || witaDate(),
+    archived: false,
+  }, extra || {});
+  const existing = (rows || []).find((r) => r.kind === kind && r.recipeId === id);
+  if (existing) {
+    await updateRow(existing, rowMeta, body, db, H);
+    return existing;
+  }
+  return createRow(rowMeta, body, db, H);
+}
+
+async function bootstrap(db, H) {
+  const { rows, state } = await loadState(db, H);
+  if (state.recipes.length) return loadState(db, H);
+  const prefs = defaultPrefs();
+  await saveKind(db, H, rows, 'Prefs', 'prefs', 'Kitchen preferences', prefs);
+  await saveKind(db, H, rows, 'Kai', 'kai', "Kai's profile", emptyKaiProfile(), { audience: 'Kai' });
+  for (const recipe of seedHumanRecipes().concat(seedKaiRecipes())) {
+    const original = snapshotVersion(recipe, 'Original recipe', 'original');
+    recipe.currentVersionId = original.id;
+    await saveKind(db, H, [], 'Recipe', recipe.id, recipe.name, recipe, { status: 'To Try', audience: recipe.audience });
+    await saveKind(db, H, [], 'Version', original.id, recipe.name + ' · original', original, { audience: recipe.audience, recipeId: recipe.id });
+  }
+  return loadState(db, H);
+}
+
+async function callModel(system, user) {
+  const key = process.env.ANTHROPIC_API_KEY;
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-api-key': key,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify({
+      model: MODEL,
+      max_tokens: 800,
+      system,
+      messages: [{ role: 'user', content: user }],
+    }),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw fail('Ask My Chef could not reach the model. You can still cook from the saved recipes.', 502);
+  const text = (((d.content || [])[0] || {}).text) || '';
+  return text;
+}
+
+async function reserveMeter(db, H, today) {
+  const rows = await readRows(db, H);
+  const meter = rows.find((r) => r.kind === 'Meter');
+  let used = 0;
+  if (meter) {
+    const body = await loadBody(meter, H);
+    if (body.day === today) used = Number(body.used) || 0;
+  }
+  if (used >= capLimit()) return { capped: true, used };
+  const next = { day: today, used: used + 1 };
+  await saveKind(db, H, rows, 'Meter', 'meter', 'Kitchen AI meter · ' + today + ' · ' + next.used, next);
+  return { capped: false, used: next.used };
+}
+
+export default async function handler(req, res) {
+  const check = req.method === 'GET' && req.query && (req.query.check === '1' || req.query.check === 1);
+  try {
+    if (check) {
+      if (!process.env.NOTION_TOKEN) { send(res, 200, { ok: false, error: 'NOTION_TOKEN is not set' }); return; }
+      const H = headers(true);
+      const db = await resolveDb(H, { create: false });
+      if (!db) { send(res, 200, { ok: true, database: false, recipes: 0, logs: 0, pantry: 0 }); return; }
+      const c = counts(await readRows(db, H));
+      send(res, 200, { ok: true, database: true, recipes: c.recipes, logs: c.logs, pantry: c.pantry });
+      return;
+    }
+
+    if (req.method !== 'GET' && req.method !== 'POST') { send(res, 405, { ok: false, error: 'GET or POST only' }); return; }
+    if (!requireKey(req, res)) return;
+    const H = headers(true);
+
+    if (req.method === 'GET') {
+      const db = await resolveDb(H, { create: false });
+      if (!db) {
+        send(res, 200, deskPayload({
+          recipes: [], versions: [], logs: [], plans: [], shops: [], pantry: [],
+          prefs: defaultPrefs(), kai: emptyKaiProfile(), kaiLogs: [], recos: [],
+          purchases: [], waste: [],
+        }, null));
+        return;
+      }
+      const { state } = await loadState(db, H);
+      const q = req.query || {};
+      if (q.id) {
+        const recipe = state.recipes.find((r) => r.id === q.id);
+        if (!recipe) { send(res, 404, { ok: false, error: 'That recipe is not here' }); return; }
+        send(res, 200, { ok: true, recipe, versions: state.versions.filter((v) => v.recipeId === recipe.id) });
+        return;
+      }
+      send(res, 200, deskPayload(state, db));
+      return;
+    }
+
+    let body = req.body;
+    if (typeof body === 'string') { try { body = JSON.parse(body || '{}'); } catch (e) { body = {}; } }
+    body = body || {};
+    const action = body.action || '';
+
+    if (action === 'bootstrap') {
+      const db = await resolveDb(H, { create: true });
+      const { state } = await bootstrap(db, H);
+      send(res, 200, deskPayload(state, db, { message: 'Kitchen is ready. Starter recipes are To Try, not cooked or mastered.' }));
+      return;
+    }
+
+    const db = await resolveDb(H, { create: action === 'save' || action === 'prefs' });
+    if (!db) throw fail('Open Kitchen setup first so the private database can be created.');
+    let loaded = await loadState(db, H);
+    let { rows, state } = loaded;
+
+    if (action === 'save') {
+      const recipe = body.recipe || {};
+      if (!clip(recipe.name, 120)) throw fail('Give the recipe a name.');
+      const id = clip(recipe.id, 40) || uid('kit');
+      const existing = state.recipes.find((r) => r.id === id);
+      const next = presentRecipe(Object.assign({}, existing || {}, recipe, {
+        id,
+        name: clip(recipe.name, 120),
+        status: existing ? (STATUSES.indexOf(recipe.status) !== -1 && recipe.status !== 'Master Recipe' ? recipe.status : existing.status) : (recipe.status === 'Wishlist' ? 'Wishlist' : 'To Try'),
+        rating: existing ? existing.rating : null,
+        updated: witaStamp(),
+        created: existing ? existing.created : witaStamp(),
+        originalLocked: true,
+      }), state.prefs);
+      if (!existing) {
+        const original = snapshotVersion(next, 'Original recipe', 'original');
+        next.currentVersionId = original.id;
+        await saveKind(db, H, rows, 'Version', original.id, next.name + ' · original', original, { audience: next.audience });
+      } else {
+        const snap = snapshotVersion(next, 'Edited ' + witaDate(), 'edit');
+        next.currentVersionId = snap.id;
+        await saveKind(db, H, rows, 'Version', snap.id, next.name + ' · edit', snap, { audience: next.audience });
+      }
+      await saveKind(db, H, rows, 'Recipe', id, next.name, next, { status: next.status, audience: next.audience });
+      loaded = await loadState(db, H);
+      send(res, 200, deskPayload(loaded.state, db, { recipe: loaded.state.recipes.find((r) => r.id === id) }));
+      return;
+    }
+
+    if (action === 'status') {
+      const recipe = state.recipes.find((r) => r.id === body.id);
+      if (!recipe) throw fail('That recipe is not here', 404);
+      const next = presentRecipe(applyStatus(recipe, body.status), state.prefs);
+      await saveKind(db, H, rows, 'Recipe', next.id, next.name, next, { status: next.status, audience: next.audience });
+      loaded = await loadState(db, H);
+      send(res, 200, deskPayload(loaded.state, db, { recipe: next }));
+      return;
+    }
+
+    if (action === 'master') {
+      const recipe = state.recipes.find((r) => r.id === body.id);
+      const gate = canPromoteToMaster(recipe, body.approve === true);
+      if (!gate.ok) throw fail(gate.reason);
+      const source = state.versions.find((v) => v.id === (body.versionId || recipe.currentVersionId));
+      const version = snapshotVersion(Object.assign({}, recipe, source ? { ingredients: source.ingredients, steps: source.steps, servings: source.servings } : {}), 'Approved master', 'master');
+      version.approved = true;
+      const next = presentRecipe(Object.assign({}, recipe, {
+        status: 'Master Recipe',
+        masterVersionId: version.id,
+        currentVersionId: version.id,
+        ingredients: version.ingredients || recipe.ingredients,
+        steps: version.steps || recipe.steps,
+        secretNotes: body.secretNotes != null ? clip(body.secretNotes, 4000) : recipe.secretNotes,
+        updated: witaStamp(),
+      }), state.prefs);
+      await saveKind(db, H, rows, 'Version', version.id, recipe.name + ' · master', Object.assign({}, version, { kind: 'master', approved: true }), { status: 'Master Recipe', audience: recipe.audience });
+      await saveKind(db, H, rows, 'Recipe', next.id, next.name, next, { status: 'Master Recipe', audience: next.audience });
+      loaded = await loadState(db, H);
+      send(res, 200, deskPayload(loaded.state, db, { recipe: loaded.state.recipes.find((r) => r.id === next.id) }));
+      return;
+    }
+
+    if (action === 'restore') {
+      const recipe = state.recipes.find((r) => r.id === body.id);
+      const version = state.versions.find((v) => v.id === body.versionId && v.recipeId === body.id);
+      if (!recipe || !version) throw fail('That version is not here', 404);
+      const original = state.versions.find((v) => v.recipeId === recipe.id && v.kind === 'original');
+      const next = presentRecipe(Object.assign({}, recipe, {
+        ingredients: version.ingredients,
+        steps: version.steps,
+        servings: version.servings || recipe.servings,
+        currentVersionId: version.id,
+        updated: witaStamp(),
+      }), state.prefs);
+      await saveKind(db, H, rows, 'Recipe', next.id, next.name, next, { status: next.status, audience: next.audience });
+      loaded = await loadState(db, H);
+      send(res, 200, deskPayload(loaded.state, db, {
+        recipe: loaded.state.recipes.find((r) => r.id === next.id),
+        originalUnchanged: original ? original.ingredients : null,
+      }));
+      return;
+    }
+
+    if (action === 'scale') {
+      const recipe = state.recipes.find((r) => r.id === body.id);
+      if (!recipe) throw fail('That recipe is not here', 404);
+      send(res, 200, { ok: true, recipe: scaleRecipe(recipe, body.servings, state.prefs) });
+      return;
+    }
+
+    if (action === 'log') {
+      const log = cleanLog(body.log || body, witaDate());
+      if (log.planned) throw fail('A planned experiment is saved with action plan, not as a cooking log.');
+      if (!log.recipeId) throw fail('Choose the recipe you cooked.');
+      await saveKind(db, H, rows, 'Log', log.id, 'Cooked · ' + log.recipeId, log, { when: log.day });
+      const recipe = state.recipes.find((r) => r.id === log.recipeId);
+      if (recipe && (recipe.status === 'To Try' || recipe.status === 'Wishlist' || recipe.status === 'Planned')) {
+        const next = presentRecipe(Object.assign({}, recipe, { status: 'Tried', updated: witaStamp() }), state.prefs);
+        await saveKind(db, H, rows, 'Recipe', next.id, next.name, next, { status: 'Tried', audience: next.audience });
+      }
+      if (body.deductPantry) {
+        // Inventory changes only when cooking is confirmed, which this flag means.
+        for (const item of log.actualIngredients || []) {
+          const hit = state.pantry.find((p) => String(p.name || '').toLowerCase() === String(item.name || '').toLowerCase());
+          if (!hit || hit.quantity == null || item.quantity == null) continue;
+          hit.quantity = Math.max(0, Number(hit.quantity) - Number(item.quantity));
+          await saveKind(db, H, rows, 'Pantry', hit.id, hit.name, hit);
+        }
+      }
+      loaded = await loadState(db, H);
+      send(res, 200, deskPayload(loaded.state, db, { log }));
+      return;
+    }
+
+    if (action === 'planexp') {
+      const plan = cleanLog(Object.assign({}, body.log || body, { planned: true }), witaDate());
+      plan.planned = true;
+      await saveKind(db, H, rows, 'Log', plan.id, 'Planned · ' + (plan.recipeId || 'experiment'), plan, { when: plan.day });
+      loaded = await loadState(db, H);
+      send(res, 200, deskPayload(loaded.state, db, { planned: plan }));
+      return;
+    }
+
+    if (action === 'prefs') {
+      const prefs = cleanPrefs(body.prefs || body);
+      await saveKind(db, H, rows, 'Prefs', 'prefs', 'Kitchen preferences', prefs);
+      loaded = await loadState(db, H, prefs);
+      send(res, 200, deskPayload(loaded.state, db));
+      return;
+    }
+
+    if (action === 'pantry') {
+      const item = body.item || body;
+      if (!clip(item.name, 80)) throw fail('Name the ingredient.');
+      const id = clip(item.id, 40) || uid('pan');
+      const row = {
+        id, name: clip(item.name, 80), brand: clip(item.brand, 80),
+        quantity: item.quantity == null || item.quantity === '' ? null : Number(item.quantity),
+        unit: clip(item.unit, 20), purchased: clip(item.purchased, 10),
+        expires: clip(item.expires, 10), opened: clip(item.opened, 10),
+        location: clip(item.location, 40) || 'Pantry',
+        priceIdr: item.priceIdr == null || item.priceIdr === '' ? null : Number(item.priceIdr),
+        label: clip(item.label, 500),
+      };
+      await saveKind(db, H, rows, 'Pantry', id, row.name, row);
+      loaded = await loadState(db, H);
+      send(res, 200, deskPayload(loaded.state, db));
+      return;
+    }
+
+    if (action === 'shop') {
+      const ids = Array.isArray(body.recipeIds) ? body.recipeIds : [];
+      const recipes = state.recipes.filter((r) => ids.indexOf(r.id) !== -1);
+      const list = buildShoppingList(recipes, state.pantry, state.prefs);
+      const shop = { id: uid('shop'), created: witaStamp(), recipeIds: ids, list };
+      await saveKind(db, H, rows, 'Shop', shop.id, 'Shopping list', shop);
+      loaded = await loadState(db, H);
+      send(res, 200, deskPayload(loaded.state, db, { shop, whatsapp: shoppingWhatsApp(list) }));
+      return;
+    }
+
+    if (action === 'shopcheck') {
+      const shop = state.shops.find((s) => s.id === body.id) || state.shops[state.shops.length - 1];
+      if (!shop) throw fail('There is no shopping list yet.');
+      const item = (shop.list.items || []).find((i) => i.name === body.name);
+      if (item) {
+        item.checked = !!body.checked;
+        if (body.actualPriceIdr != null && body.actualPriceIdr !== '') item.actualPriceIdr = Number(body.actualPriceIdr);
+      }
+      await saveKind(db, H, rows, 'Shop', shop.id, 'Shopping list', shop);
+      if (body.confirmPurchase && item) {
+        const buyQty = item.buy;
+        await saveKind(db, H, rows, 'Purchase', uid('buy'), item.name, {
+          name: item.name, quantity: buyQty, unit: item.unit, actualPriceIdr: item.actualPriceIdr, day: witaDate(),
+        });
+        const pantryItem = {
+          id: uid('pan'), name: item.name, quantity: buyQty, unit: item.unit,
+          purchased: witaDate(), location: 'Pantry', priceIdr: item.actualPriceIdr,
+        };
+        await saveKind(db, H, rows, 'Pantry', pantryItem.id, pantryItem.name, pantryItem);
+      }
+      loaded = await loadState(db, H);
+      send(res, 200, deskPayload(loaded.state, db, { shop: loaded.state.shops.find((s) => s.id === shop.id) }));
+      return;
+    }
+
+    if (action === 'meal') {
+      const plan = {
+        id: clip(body.id, 40) || uid('plan'),
+        day: clip(body.day, 10) || witaDate(),
+        mealType: clip(body.mealType, 20) || 'Dinner',
+        recipeId: clip(body.recipeId, 40),
+        servings: Number(body.servings) || state.prefs.defaultServings,
+        leftover: !!body.leftover,
+        audience: body.audience === 'Kai' ? 'Kai' : 'Human',
+      };
+      await saveKind(db, H, rows, 'Plan', plan.id, plan.day + ' · ' + plan.mealType, plan, { when: plan.day, audience: plan.audience });
+      loaded = await loadState(db, H);
+      send(res, 200, deskPayload(loaded.state, db, { plan }));
+      return;
+    }
+
+    if (action === 'reco') {
+      const today = witaDate();
+      const reco = dailyRecommendations(state, today, state.prefs, { filter: body.filter || '' });
+      reco.featuredId = reco.featured && reco.featured.id;
+      await saveKind(db, H, rows, 'Reco', 'reco-' + today, 'Daily · ' + today, reco, { when: today });
+      loaded = await loadState(db, H);
+      send(res, 200, deskPayload(loaded.state, db, { reco }));
+      return;
+    }
+
+    if (action === 'kai') {
+      const kai = Object.assign(emptyKaiProfile(), state.kai, body.profile || body);
+      await saveKind(db, H, rows, 'Kai', 'kai', "Kai's profile", kai, { audience: 'Kai' });
+      loaded = await loadState(db, H);
+      send(res, 200, deskPayload(loaded.state, db, { portion: kaiPortionAdvice(kai, null) }));
+      return;
+    }
+
+    if (action === 'kailog') {
+      const log = {
+        id: uid('kailog'), day: witaDate(),
+        treats: clip(body.treats, 400), calories: body.calories == null || body.calories === '' ? null : Number(body.calories),
+        newFoods: clip(body.newFoods, 400), appetite: clip(body.appetite, 200),
+        stool: clip(body.stool, 200), reaction: clip(body.reaction, 400),
+        likes: clip(body.likes, 200), avoid: clip(body.avoid, 200),
+      };
+      await saveKind(db, H, rows, 'KaiLog', log.id, 'Kai · ' + log.day, log, { audience: 'Kai', when: log.day });
+      loaded = await loadState(db, H);
+      send(res, 200, deskPayload(loaded.state, db, { kaiLog: log }));
+      return;
+    }
+
+    if (action === 'nl' || action === 'chef') {
+      const parsed = parseNaturalLanguage(body.text || body.query || '', state);
+      let ai = null;
+      if (action === 'chef' && aiOn()) {
+        const gate = await reserveMeter(db, H, witaDate());
+        if (gate.capped) {
+          send(res, 200, { ok: false, ai: true, capped: true, parsed, error: 'Ask My Chef is paused until tomorrow (WITA).' });
+          return;
+        }
+        const system = [
+          "You are Ask My Chef for Befalia (Befa) in Bali. Reply in the language she wrote in.",
+          'Use only the kitchen notes provided. Never invent ratings, cooking history, pantry stock, prices or nutrition numbers.',
+          'Never mark a recipe tried or mastered. Never convert a human recipe into a dog recipe.',
+          'If Kai may have eaten something toxic, tell Befa to contact a veterinarian. Do not give a home remedy.',
+          'Keep suggestions separate from what she already approved.',
+        ].join('\n');
+        const user = JSON.stringify({
+          text: clip(body.text || body.query, 2000),
+          prefs: state.prefs,
+          recipeNames: state.recipes.map((r) => r.name),
+          stats: dashboardStats(state),
+        });
+        ai = await callModel(system, user);
+      }
+      send(res, 200, { ok: true, ai: aiOn(), parsed, reply: ai, needsConfirm: parsed.intent !== 'urgent' });
+      return;
+    }
+
+    if (action === 'confirm') {
+      const parsed = body.parsed || parseNaturalLanguage(body.text || '', state);
+      if (parsed.intent === 'log') {
+        req.body = { action: 'log', log: { recipeId: parsed.recipeId, changes: body.text, actualIngredients: parsed.extracted || [] } };
+        return handler(req, res);
+      }
+      if (parsed.intent === 'planned') {
+        req.body = { action: 'planexp', log: { recipeId: parsed.recipeId, nextExperiment: body.text, planned: true } };
+        return handler(req, res);
+      }
+      if (parsed.intent === 'pantry') {
+        for (const item of parsed.items || []) {
+          await saveKind(db, H, rows, 'Pantry', uid('pan'), item.name, Object.assign({ id: uid('pan'), location: 'Pantry', purchased: witaDate() }, item));
+        }
+        loaded = await loadState(db, H);
+        send(res, 200, deskPayload(loaded.state, db, { message: 'Pantry updated from what you confirmed.' }));
+        return;
+      }
+      send(res, 200, { ok: true, parsed, message: 'Nothing was saved. Confirm a cooking log, planned experiment, or pantry update.' });
+      return;
+    }
+
+    if (action === 'export') {
+      if (body.kind === 'shop') {
+        const shop = state.shops[state.shops.length - 1];
+        send(res, 200, { ok: true, text: shop ? shoppingWhatsApp(shop.list) : shoppingWhatsApp({ items: [] }) });
+        return;
+      }
+      if (body.kind === 'recipe') {
+        const recipe = state.recipes.find((r) => r.id === body.id);
+        if (!recipe) throw fail('That recipe is not here', 404);
+        send(res, 200, { ok: true, html: recipeHtml(recipe) });
+        return;
+      }
+      send(res, 200, { ok: true, html: cookbookHtml(state.recipes) });
+      return;
+    }
+
+    if (action === 'compare') {
+      const versions = state.versions.filter((v) => v.recipeId === body.id);
+      const a = versions.find((v) => v.id === body.a) || versions[0];
+      const b = versions.find((v) => v.id === body.b) || versions[versions.length - 1];
+      if (!a || !b) throw fail('Need two versions to compare.');
+      send(res, 200, { ok: true, rows: compareVersions(a, b), a, b });
+      return;
+    }
+
+    if (action === 'lighter') {
+      const recipe = state.recipes.find((r) => r.id === body.id);
+      if (!recipe) throw fail('That recipe is not here', 404);
+      const next = presentRecipe(lighterVersion(recipe, body.mode || 'less'), state.prefs);
+      send(res, 200, { ok: true, proposal: next, note: 'This is a proposal. It is not saved until you choose Save.' });
+      return;
+    }
+
+    if (action === 'whatcanicook') {
+      send(res, 200, { ok: true, matches: whatCanICook(state.recipes, state.pantry, state.prefs) });
+      return;
+    }
+
+    if (action === 'nutrition') {
+      const recipe = state.recipes.find((r) => r.id === body.id);
+      if (!recipe) throw fail('That recipe is not here', 404);
+      const scaled = scaleRecipe(recipe, body.servings || recipe.servings, state.prefs);
+      send(res, 200, { ok: true, nutrition: scaled.nutrition, badges: scaled.badges, sugar: scaled.sugar });
+      return;
+    }
+
+    if (action === 'kaiscreen') {
+      send(res, 200, { ok: true, screen: kaiScreen(body.ingredients || []) });
+      return;
+    }
+
+    if (action === 'totals') {
+      send(res, 200, {
+        ok: true,
+        human: humanNutritionTotal(state.plans, state.recipes),
+        kai: kaiNutritionTotal(state.plans, state.recipes),
+      });
+      return;
+    }
+
+    if (action === 'duplicate') {
+      const recipe = state.recipes.find((r) => r.id === body.id);
+      if (!recipe) throw fail('That recipe is not here', 404);
+      const copy = presentRecipe(Object.assign({}, recipe, {
+        id: uid('kit'), name: recipe.name + ' copy', status: 'To Try', rating: null,
+        favorite: false, masterVersionId: '', created: witaStamp(),
+      }), state.prefs);
+      await saveKind(db, H, rows, 'Recipe', copy.id, copy.name, copy, { status: 'To Try', audience: copy.audience });
+      loaded = await loadState(db, H);
+      send(res, 200, deskPayload(loaded.state, db, { recipe: copy }));
+      return;
+    }
+
+    send(res, 400, { ok: false, error: 'Unknown action' });
+  } catch (e) {
+    const status = (e && e.status) || 500;
+    if (check) { send(res, 200, { ok: false, error: publicError(e) }); return; }
+    send(res, status === 200 ? 200 : status, { ok: false, error: publicError(e) });
+  }
+}

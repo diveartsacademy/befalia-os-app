@@ -1,0 +1,51 @@
+# Befa's Kitchen — setup, rollback, and limits
+
+Kitchen is a private Personal OS tab. It uses the same `OS_KEY` gate as To-Do, Food, and Relationship Problem Solver. Recipe text is not written to the server log.
+
+## What gets created
+
+On the first signed-in **Start my Kitchen** tap, the app creates one Notion database:
+
+- Title: `Befa's Kitchen`
+- Parent: the Health page `39eeb411ed7a81b8b7d3ff501f26a72b`
+- Override: set `KITCHEN_DB_ID` in Vercel if the database already exists
+
+Rows are kinds: Recipe, Version, Log, Plan, Shop, Pantry, Prefs, Kai, KaiLog, Reco, Purchase, Waste, Meter, Undo. The page body holds the JSON record.
+
+Starter human recipes are saved as **To Try**. Kai treat ideas are saved for screening. No ratings, cooking logs, pantry stock, or master approvals are invented.
+
+## Safe setup (do this after reviewing the PR)
+
+1. Keep the Health page shared with the Befalia OS Notion integration. It already is if Health notes load.
+2. No new required environment variable. Existing `OS_KEY` and `NOTION_TOKEN` are enough.
+3. Optional: `KITCHEN_DB_ID` if you create the database by hand.
+4. Optional: `ANTHROPIC_API_KEY` for Ask My Chef. If it is unset, local English and Bahasa parsing still works and nothing is invented.
+5. Optional: `KITCHEN_DAILY_CAP` (default 20) limits Ask My Chef calls per WITA day.
+6. Open the Kitchen tab, unlock with the OS key, tap **Start my Kitchen**.
+7. Confirm `GET /api/notion?kitchen=1&check=1` returns counts only.
+
+Do not apply this against production until the PR is reviewed. Preview deploys that share production Notion credentials would write if someone taps Start.
+
+## Rollback
+
+Additive only. Nothing in Tasks, Meals, Relationship Cases, Goals, or Finance is edited.
+
+To undo after a mistaken setup:
+
+1. In Notion, open Health and archive or trash the **Befa's Kitchen** database. That removes Kitchen rows only.
+2. Revert the Kitchen commit or close the PR. The rest of Personal OS stays as it was.
+3. If `KITCHEN_DB_ID` was set, remove that Vercel variable.
+
+There is no destructive SQL migration.
+
+## What is not claimed
+
+- A morning recipe notification is not active. Recommendations stay for the WITA day after Kitchen stores them.
+- Current supermarket prices are not invented. Estimated prices stay empty until entered.
+- Dori, instant pudding packets, Oreo, and Regal stay nutrition-incomplete until a verified label or record is added.
+- Glycemic index and glycemic load are not invented.
+- Kai portions stay pending without current weight, life stage, and a veterinarian calorie target.
+
+## Tests
+
+`node tests/kitchen.test.mjs`

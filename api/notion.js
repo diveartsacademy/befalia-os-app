@@ -6,9 +6,11 @@ import { requireKey } from './_auth.js';
 import socialHandler from './_social-route.js';
 import foodHandler from './_food-route.js';
 import relateHandler from './_relate-route.js';
+import kitchenHandler from './_kitchen-route.js';
 
-// The personal social desk and the food log share this function. Hobby allows
-// 12 functions and this app is already at 12, so /api/social and /api/food
+// The personal social desk, the food log, Relationship Problem Solver and
+// Kitchen share this function. Hobby allows 12 functions and this app is
+// already at 12, so /api/social, /api/food, /api/relate and /api/kitchen
 // are rewrites to here.
 export function isSocialRequest(req) {
   const q = (req && req.query) || {};
@@ -30,6 +32,16 @@ export function isRelateRequest(req) {
   return !!(body && body.relate === true);
 }
 
+export function isKitchenRequest(req) {
+  const q = (req && req.query) || {};
+  if (q.kitchen === '1' || q.kitchen === 1 || q.kitchen === true) return true;
+  const url = String((req && req.url) || '');
+  if (url.indexOf('/api/kitchen') !== -1 || url.indexOf('kitchen=1') !== -1) return true;
+  let body = req && req.body;
+  if (typeof body === 'string') { try { body = JSON.parse(body || '{}'); } catch (e) { body = null; } }
+  return !!(body && body.kitchen === true);
+}
+
 export function isFoodRequest(req) {
   const q = (req && req.query) || {};
   if (q.food === '1' || q.food === 1 || q.food === true) return true;
@@ -44,6 +56,7 @@ export default async function handler(req, res) {
   if (isSocialRequest(req)) return socialHandler(req, res);
   if (isFoodRequest(req)) return foodHandler(req, res);
   if (isRelateRequest(req)) return relateHandler(req, res);
+  if (isKitchenRequest(req)) return kitchenHandler(req, res);
   if (req.method !== 'POST') { res.status(405).json({ error: 'POST only' }); return; }
   // This route holds the Notion token for the whole personal OS. Unauthenticated
   // it lets anyone with the URL read and write every page the token can reach.
