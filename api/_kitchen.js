@@ -626,7 +626,7 @@ export function seedKaiRecipes() {
   ];
   return items.map(([id, name, kaiCategory, ingredients]) => recipeBase({
     id, name, audience: 'Kai', kaiCategory, category: kaiCategory, mealType: 'Snack',
-    cuisine: ' canine', servings: null, status: 'To Try', proposed: true,
+    cuisine: 'Kai', servings: null, status: 'To Try', proposed: true,
     description: 'Kai treat idea for ingredient screening. Portions stay pending until Kai\'s profile and a calorie target are known. Not a complete meal.',
     ingredients,
     steps: [step(1, 'Prepare plain, unseasoned, and keep separate from human seasoning.'), step(2, 'Do not set a portion until weight, life stage and a veterinarian calorie target are known.')],
@@ -1313,16 +1313,17 @@ export function dailyRecommendations(state, day, prefs, opts) {
   const pick = (list, offset) => list.length ? list[(seed + offset) % list.length] : null;
   const featuredPool = pool.filter((r) => !held[r.id] && r.status === 'To Try');
   const featured = pick(featuredPool.length ? featuredPool : pool, 0);
-  const byMeal = (meal, offset) => pick(pool.filter((r) => r.mealType === meal), offset) || pick(pool, offset);
+  const savory = pool.filter((r) => r.category !== 'Dessert' && r.mealType !== 'Dessert' && r.mealType !== 'Drinks');
+  const byMeal = (meal, offset, fallback) => pick(pool.filter((r) => r.mealType === meal), offset) || pick(fallback || [], offset);
   return {
     day, filter, stable: true,
     featured,
-    breakfast: byMeal('Breakfast', 1) || pick(pool, 1),
-    lunch: byMeal('Lunch', 2) || pick(pool, 2),
-    dinner: byMeal('Dinner', 3) || pick(pool, 3),
-    snack: byMeal('Snack', 4) || pick(pool, 4),
-    dessert: p.enjoySweet ? (byMeal('Dessert', 5) || pick(pool.filter((r) => r.category === 'Dessert'), 5)) : null,
-    drink: byMeal('Drinks', 6),
+    breakfast: byMeal('Breakfast', 1, savory),
+    lunch: byMeal('Lunch', 2, savory),
+    dinner: byMeal('Dinner', 3, savory),
+    snack: byMeal('Snack', 4, savory),
+    dessert: p.enjoySweet ? (byMeal('Dessert', 5, pool.filter((r) => r.category === 'Dessert'))) : null,
+    drink: pick(pool.filter((r) => r.mealType === 'Drinks'), 6),
     kai: kai.filter((r) => kaiScreen(r.ingredients).blocked.length === 0)[seed % Math.max(1, kai.length)] || null,
     excluded: {
       broccoli: true,

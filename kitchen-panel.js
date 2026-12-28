@@ -50,7 +50,7 @@
       '.k-field,textarea.k-field,select.k-field{width:100%;min-height:44px;border-radius:12px;border:1px solid var(--aqualine);background:rgba(255,255,255,.04);color:var(--ink);padding:10px 12px;font:15px var(--sans)}',
       'textarea.k-field{min-height:96px}',
       '.k-stat{font-variant-numeric:tabular-nums;font-size:22px;color:var(--aquasoft);font-family:var(--serif)}',
-      '.k-cook{position:fixed;inset:0;z-index:80;background:#071018;color:#f4efe4;padding:calc(18px + env(safe-area-inset-top)) 18px calc(18px + env(safe-area-inset-bottom));overflow:auto}',
+      '.k-cook{position:fixed;inset:0;z-index:200;background:#071018;color:#f4efe4;padding:calc(18px + env(safe-area-inset-top)) 18px calc(18px + env(safe-area-inset-bottom));overflow:auto}',
       '.k-cook h2{font-size:28px;line-height:1.25;font-family:var(--serif)}',
       '.k-cook .k-btn{min-height:52px;font-size:16px}',
       '.k-list .k-card{display:flex;justify-content:space-between;gap:12px;align-items:center}',
@@ -107,7 +107,10 @@
 
   function badges(list) {
     return (list || []).map(function (b) {
-      return '<button type="button" class="k-badge ' + esc(b.color) + '" data-act="badge" data-why="' + esc(b.explanation + ' Rule: ' + b.rule + ' Source: ' + b.source) + '">' + esc(b.title) + '</button>';
+      var title = b.title || b.badge || '';
+      var color = b.color || (title === 'Unsafe for Dogs' ? 'orange' : title.indexOf('Review') !== -1 || title.indexOf('Missing') !== -1 ? 'gray' : 'green');
+      var why = (b.explanation || b.why || '') + (b.rule ? ' Rule: ' + b.rule : '') + (b.source ? ' Source: ' + b.source : '');
+      return '<button type="button" class="k-badge ' + esc(color) + '" data-act="badge" data-why="' + esc(why) + '">' + esc(title) + '</button>';
     }).join('');
   }
 
@@ -150,7 +153,7 @@
     }).join('') + '</div><p class="k-muted">' + esc(reco.note || 'Suggestions stay for today until you refresh.') + '</p>' +
       '<div class="k-grid">' + slots.map(function (s) {
         var r = reco[s[0]];
-        return '<div class="k-card"><div class="k-muted">' + s[1] + '</div>' + (r ? recipeMini(r) + actionRow(r) : '<p class="k-muted">No match with the current equipment and dislikes.</p>') + '</div>';
+        return '<div class="k-card"><div class="k-muted">' + s[1] + '</div>' + (r ? recipeMini(r) + actionRow(r) : '<p class="k-muted">No saved recipe for this slot yet.</p>') + '</div>';
       }).join('') + '</div><button class="k-btn gold" data-act="refresh">Refresh today</button>';
   }
   function actionRow(r) {
@@ -296,6 +299,7 @@
     return '<div class="k-cook"><p class="k-muted">Cooking mode · ' + esc(r.name) + '</p><h2>' + esc(step.text) + '</h2>' +
       '<div class="k-row"><button class="k-btn" data-act="prevstep">Previous</button><button class="k-btn gold" data-act="nextstep">Next</button><button class="k-btn" data-act="finishcook">Finish cooking</button><button class="k-btn" data-act="closecook">Close</button></div>' +
       '<p class="k-muted">Step ' + (c.step + 1) + ' of ' + ((r.steps || []).length || 1) + '. Keep the screen awake from your phone settings if needed.</p>' +
+      '<div class="k-row"><input class="k-field" style="width:110px" data-field="timerMin" type="number" min="1" value="5"><button class="k-btn" data-act="timer">Start timer</button><span class="k-muted" id="k-timer">' + esc(c.timerText || '') + '</span></div>' +
       (c.done ? '<div class="k-card"><h3>How did it turn out, Befa?</h3><textarea class="k-field" data-field="finishnote" placeholder="Notes, adjustments, whether you would cook it again"></textarea><button class="k-btn gold" data-act="savelog">Save feedback</button></div>' : '') +
       '</div>';
   }
@@ -355,6 +359,22 @@
     }
     else if (actName === 'cook') { S.cook = { id: id, step: 0, done: false }; S.recipeId = id; draw(); }
     else if (actName === 'nextstep') { if (S.cook) S.cook.step += 1; draw(); }
+    else if (actName === 'timer') {
+      var mins = Math.max(1, Number(val('timerMin') || 5));
+      var left = mins * 60;
+      if (S.cook) S.cook.timerText = mins + ':00';
+      draw();
+      clearInterval(S.timer);
+      S.timer = setInterval(function () {
+        left -= 1;
+        var m = Math.floor(left / 60); var s = left % 60;
+        var label = m + ':' + (s < 10 ? '0' : '') + s;
+        if (S.cook) S.cook.timerText = left <= 0 ? 'Timer done' : label;
+        var el = document.getElementById('k-timer');
+        if (el) el.textContent = S.cook ? S.cook.timerText : '';
+        if (left <= 0) clearInterval(S.timer);
+      }, 1000);
+    }
     else if (actName === 'prevstep') { if (S.cook) S.cook.step = Math.max(0, S.cook.step - 1); draw(); }
     else if (actName === 'finishcook') { if (S.cook) S.cook.done = true; draw(); }
     else if (actName === 'closecook') { S.cook = null; draw(); }
