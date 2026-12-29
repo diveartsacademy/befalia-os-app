@@ -15,11 +15,11 @@
 import { requireKey } from './_auth.js';
 import {
   DB_TITLE, RELATE_PAGE, databaseSchema, chooseDb, witaDate, notionUrl,
-  decodeUpload, previewParse, parseChat, chatStats, compactTranscript,
+  decodeUpload, decodeImages, previewParse, parseChat, chatStats, compactTranscript,
   chunkTranscript, sampleQuotes, DIRECT_CHARS, normalizeReport, parseModelJson,
   storedBody, blocksFromBody, textFromBlocks, parseBody, toProperties, mapSummary,
   presentSummary, isMeter, meterTitle, parseMeter, typeLabel, TYPE_IDS, clip,
-  fail, normId, CHUNK_SYSTEM, REPORT_SYSTEM, buildReportUser,
+  fail, normId, matchesPerson, CHUNK_SYSTEM, REPORT_SYSTEM, SCREEN_SYSTEM, buildReportUser,
 } from './_chat.js';
 
 const NOTION = 'https://api.notion.com/v1';
@@ -112,7 +112,18 @@ async function resolveDb(H, { create }) {
     },
   });
   dbCache = nid(d.id);
+  await ensurePersonProps(dbCache, H);
   return dbCache;
+}
+
+async function ensurePersonProps(db, H) {
+  if (!db) return;
+  try {
+    await notion('/databases/' + nid(db), H, {
+      method: 'PATCH',
+      body: { properties: { Person: { rich_text: {} }, PersonId: { rich_text: {} } } },
+    });
+  } catch (e) { /* older databases still save; the body keeps the person */ }
 }
 
 async function readRows(db, H) {
@@ -229,6 +240,7 @@ async function reserve(db, rows, H, today) {
 
 async function callModel(system, user, maxTokens) {
   const key = process.env.ANTHROPIC_API_KEY;
+  const content = Array.isArray(user) ? user : String(user || '').slice(0, 80000);
   let r;
   try {
     r = await fetch('https://api.anthropic.com/v1/messages', {
@@ -238,7 +250,7 @@ async function callModel(system, user, maxTokens) {
         model: MODEL,
         max_tokens: maxTokens || 3500,
         system,
-        messages: [{ role: 'user', content: String(user || '').slice(0, 80000) }],
+        messages: [{ role: 'user', content }],
       }),
     });
   } catch (e) {
@@ -248,6 +260,44 @@ async function callModel(system, user, maxTokens) {
   try { d = await r.json(); } catch (e) { d = {}; }
   if (!r.ok || d.error) throw fail('AI did not answer. Try again in a minute.', 200);
   return (d.content || []).map((b) => (b && b.text) || '').join('');
+}
+
+async function readScreenshots(images) {
+  const content = [{ type: 'text', text: 'Transcribe these chat screenshots in order.' }];
+  images.forEach((img) => {
+    content.push({
+      type: 'image',
+      source: { type: 'base64', media_type: img.mediaType, data: img.data },
+    });
+  });
+  const text = await callModel(SCREEN_SYSTEM, content, 4000);
+  const transcript = clip(text, 80000);
+  if (!transcript) throw fail('Those screenshots could not be read. Try a clearer photo, or paste the chat.');
+  return transcript;
+}
+
+async function uploadText(body) {
+  const images = decodeImages(body);
+  if (images.length) {
+    if (!aiOn()) throw fail('Reading screenshots needs ANTHROPIC_API_KEY in Vercel. The key stays on the server.');
+    const text = await readScreenshots(images);
+    return { text, filename: clip(body.filename, 120) || 'screenshots.txt', images: true };
+  }
+  return decodeUpload(body);
+}
+
+async function profileNotes(personId, H) {
+  const id = normId(personId);
+  if (!id) return '';
+  try {
+    const blocks = await readBlocks(id, H);
+    return clip(textFromBlocks(blocks) || blocks.map((b) => {
+      const node = b && b[b.type];
+      return ((node && node.rich_text) || []).map((x) => x.plain_text || '').join('');
+    }).join('\n'), 2500);
+  } catch (e) {
+    return '';
+  }
 }
 
 async function writeReport(messages, meta) {
@@ -278,6 +328,9 @@ async function writeReport(messages, meta) {
     quotes,
     notes,
     transcript: transcript.length > DIRECT_CHARS ? '' : transcript,
+    person: meta.person,
+    relation: meta.relation,
+    profileNotes: meta.profileNotes,
   });
   const text = await callModel(REPORT_SYSTEM(meta.language || stats.language), user, 4000);
   const parsed = parseModelJson(text);
@@ -313,6 +366,7 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET') {
       const db = await resolveDb(H, { create: false });
+      if (db) await ensurePersonProps(db, H);
       const rows = db ? await readRows(db, H) : [];
       const q = req.query || {};
       if (q.id) {
@@ -321,6 +375,11 @@ export default async function handler(req, res) {
         if (!summary) { send(res, 404, { ok: false, error: 'That report is not here' }); return; }
         const full = await loadFull(summary, H);
         send(res, 200, { ok: true, ai: aiOn(), record: full, notion: { database: db ? notionUrl(db) : null } });
+        return;
+      }
+      if (q.personId || q.name || q.person) {
+        const filtered = rows.filter((r) => isMeter(r) || matchesPerson(r, q));
+        send(res, 200, desk(filtered, db));
         return;
       }
       send(res, 200, desk(rows, db));
@@ -333,9 +392,9 @@ export default async function handler(req, res) {
     const action = body.action || '';
 
     if (action === 'parse') {
-      const up = decodeUpload(body);
+      const up = await uploadText(body);
       const preview = previewParse(up.text, up.filename);
-      send(res, 200, { ok: true, ai: aiOn(), preview });
+      send(res, 200, { ok: true, ai: aiOn(), preview, text: up.images ? up.text : undefined });
       return;
     }
 
@@ -344,14 +403,18 @@ export default async function handler(req, res) {
         send(res, 200, { ok: false, ai: false, error: 'Chat reports need ANTHROPIC_API_KEY in Vercel. The key stays on the server.' });
         return;
       }
+      const personId = normId(body.personId);
+      const person = clip(body.person, 80);
+      if (!personId && !person) throw fail('Open Chat Report from a person\'s profile.');
       const chatType = cleanType(body.chatType);
-      const up = decodeUpload(body);
+      const up = await uploadText(body);
       const parsed = parseChat(up.text, up.filename);
       const preview = previewParse(up.text, up.filename);
       let you = clip(body.you, 80);
       if (!you) throw fail('Say which name is you.');
       if (!preview.speakers.some((s) => s.name === you)) throw fail('That name is not in this chat.');
       const db = await resolveDb(H, { create: true });
+      await ensurePersonProps(db, H);
       const rows = await readRows(db, H);
       const gate = await reserve(db, rows, H, today);
       if (gate.capped) {
@@ -359,24 +422,30 @@ export default async function handler(req, res) {
         return;
       }
       const language = preview.language;
-      const built = await writeReport(parsed.messages, { chatType, you, language });
+      const notes = await profileNotes(personId, H);
+      const built = await writeReport(parsed.messages, {
+        chatType, you, language, person, relation: clip(body.relation || body.circle, 40), profileNotes: notes,
+      });
       const people = preview.speakers.map((s) => s.name).join(', ');
       const rec = {
         chatType,
         chatTypeLabel: typeLabel(chatType),
         people,
+        person,
+        personId,
         when: today,
         updated: today,
       };
       const saved = await createPage(rec, db, H, storedBody(built.report, {
-        chatType, you, people, format: parsed.format, language,
+        chatType, you, people, person, personId, format: parsed.format, language,
       }));
       const fresh = await readRows(db, H);
+      const scoped = personId || person ? fresh.filter((r) => isMeter(r) || matchesPerson(r, { personId, name: person })) : fresh;
       send(res, 200, Object.assign({
         record: Object.assign({}, presentSummary(saved), {
-          body: storedBody(built.report, { chatType, you, people, format: parsed.format, language }),
+          body: storedBody(built.report, { chatType, you, people, person, personId, format: parsed.format, language }),
         }),
-      }, desk(fresh, db)));
+      }, desk(scoped, db)));
       return;
     }
 

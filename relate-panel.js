@@ -19,9 +19,11 @@
   var CIRCLES = [
     { key: 'love', label: 'Love', parent: '3a2eb411ed7a81919ba0c70f35ee974b' },
     { key: 'friend', label: 'Friendship', parent: '3a2eb411ed7a81f89789e1a2df267ee3' },
-    { key: 'family', label: 'Family', parent: '3a2eb411ed7a81398b04e61062b876f7' }
+    { key: 'family', label: 'Family', parent: '3a2eb411ed7a81398b04e61062b876f7' },
+    { key: 'pet', label: 'Pet', parent: '3a2eb411ed7a81398b04e61062b876f7' },
+    { key: 'other', label: 'Other', parent: '3a2eb411ed7a81f89789e1a2df267ee3' }
   ];
-  var CIRCLE_NAMES = ['Love', 'Friendship', 'Family', 'Other'];
+  var CIRCLE_NAMES = ['Love', 'Friendship', 'Family', 'Pet', 'Other'];
   var EMOTIONS = [
     ['Calm', 'Tenang'], ['Confused', 'Bingung'], ['Hurt', 'Terluka'], ['Angry', 'Marah'],
     ['Disappointed', 'Kecewa'], ['Anxious', 'Cemas'], ['Frustrated', 'Frustrasi'],
@@ -41,7 +43,8 @@
   var S = {
     screen: 'home', step: 1, ai: false, cases: [], agreements: [], people: [], notice: [],
     record: null, draft: null, pauseOk: false, err: '', msg: '', loading: false, saving: false,
-    notion: '', generic: false, agEdit: '', agDraft: null, peopleLoaded: false, peopleLoading: false
+    notion: '', generic: false, agEdit: '', agDraft: null, peopleLoaded: false, peopleLoading: false,
+    lockId: '', lockName: '', lockCircle: ''
   };
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -241,7 +244,7 @@
 
   function homeHtml() {
     var html = '<h2><span class="ic">💗</span>Relationship Problem Solver</h2>';
-    html += '<p class="blurb">' + esc(SUBTITLE) + '</p>';
+    html += '<p class="blurb">' + esc(SUBTITLE) + (S.lockName ? ' Advice uses ' + esc(S.lockName) + '\'s profile and past reads.' : '') + '</p>';
     html += '<div class="rp-actions"><button type="button" class="gold-btn" data-act="new" style="height:46px;padding:0 18px">+ Solve a Problem</button></div>';
     var pending = savedDraft();
     if (pending) html += '<p class="rp-sub" style="margin-top:10px">A case is still open on this device. <button type="button" class="link-btn" data-act="resume">Continue it</button></p>';
@@ -274,8 +277,9 @@
       html += '<p class="rp-sub">Tell it as it is, or paste the chat. Ceritakan apa yang terjadi. Nothing is saved yet.</p>';
       html += '<textarea class="fld rp-story" data-field="what" placeholder="What happened">' + esc(d.what) + '</textarea>';
       html += field('When', '<input class="fld" type="date" data-field="when" value="' + esc(d.when) + '">');
-      html += field('Who is involved', personSelect(d));
-      if (d.personId && d.person) html += '<p class="rp-sub">With ' + esc(d.person) + (d.circle ? ' · ' + esc(d.circle) : '') + '.</p>';
+      if (S.lockName) html += '<p class="rp-sub">With ' + esc(S.lockName) + (S.lockCircle ? ' · ' + esc(S.lockCircle) : '') + '.</p>';
+      else html += field('Who is involved', personSelect(d));
+      if (!S.lockName && d.personId && d.person) html += '<p class="rp-sub">With ' + esc(d.person) + (d.circle ? ' · ' + esc(d.circle) : '') + '.</p>';
       if (!d.personId) {
         html += field('Name', inp('person', d.person, 'text', 'Their name'));
         html += '<div class="rp-chips">';
@@ -635,7 +639,10 @@
   function load() {
     S.loading = true;
     if (!S.loaded) draw();
-    api('GET').then(function (x) {
+    var q = '';
+    if (S.lockId) q = '&personId=' + encodeURIComponent(S.lockId) + '&name=' + encodeURIComponent(S.lockName || '');
+    else if (S.lockName) q = '&name=' + encodeURIComponent(S.lockName);
+    api('GET', null, q).then(function (x) {
       S.loading = false;
       if (!x.ok || x.j.ok === false) { S.err = (x.j && x.j.error) || 'Could not load.'; draw(); return; }
       S.err = '';
@@ -717,6 +724,11 @@
       });
     }
     ensurePeople();
+    if (S.lockName) {
+      S.draft.person = S.lockName;
+      S.draft.personId = S.lockId;
+      S.draft.circle = S.lockCircle;
+    }
     if (S.draft.person || S.draft.personId) loadNotice();
     persist();
     draw();
@@ -851,7 +863,7 @@
     S.saving = true;
     S.err = '';
     draw();
-    api('POST', { relate: true, action: 'extract', what: S.draft.what, emotion: S.draft.emotion }).then(function (x) {
+    api('POST', { relate: true, action: 'extract', what: S.draft.what, emotion: S.draft.emotion, person: S.draft.person, personId: S.draft.personId, circle: S.draft.circle }).then(function (x) {
       S.saving = false;
       if (x.j && x.j.ai === false) { S.ai = false; S.err = ''; draw(); return; }
       if (!x.j || x.j.ok === false || !x.j.buckets) {
@@ -883,7 +895,7 @@
     S.err = '';
     S.generic = false;
     draw();
-    api('POST', { relate: true, action: 'card', buckets: S.draft.buckets, mine: S.draft.mine, issue: S.draft.issue }).then(function (x) {
+    api('POST', { relate: true, action: 'card', buckets: S.draft.buckets, mine: S.draft.mine, issue: S.draft.issue, person: S.draft.person, personId: S.draft.personId, circle: S.draft.circle }).then(function (x) {
       S.saving = false;
       if (x.j && x.j.ai === false) { S.ai = false; draw(); return; }
       if (!x.j || x.j.ok === false || !x.j.card) {
@@ -1028,6 +1040,24 @@
     root.addEventListener('click', onClick);
   }
 
+  window.relateOpenFor = function (person) {
+    person = person || {};
+    var nextId = person.id || '';
+    var nextName = person.name || '';
+    if (S.lockId !== nextId || S.lockName !== nextName) {
+      S.lockId = nextId;
+      S.lockName = nextName;
+      S.lockCircle = person.circle || person.relation || '';
+      S.screen = 'home';
+      S.loaded = false;
+      S.cases = [];
+      S.agreements = [];
+      S.record = null;
+      S.err = '';
+      S.msg = '';
+    }
+    window.relateOpen();
+  };
   window.relateOpen = function () {
     var root = document.getElementById(ROOT);
     if (!root) return;

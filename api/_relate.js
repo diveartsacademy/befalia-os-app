@@ -20,7 +20,7 @@ export const SUBTITLE = 'Understand the problem. See both sides. Decide what cha
 
 export const EMOTIONS = ['Calm', 'Confused', 'Hurt', 'Angry', 'Disappointed', 'Anxious', 'Frustrated', 'Disconnected', 'Other'];
 export const HIGH_EMOTIONS = ['Hurt', 'Angry', 'Disappointed', 'Anxious', 'Frustrated'];
-export const CIRCLES = ['Love', 'Friendship', 'Family', 'Other'];
+export const CIRCLES = ['Love', 'Friendship', 'Family', 'Pet', 'Other'];
 export const ISSUES = ['Misunderstanding', 'Behavior', 'Boundary', 'Communication', 'Expectation mismatch', 'Compatibility'];
 export const STATUSES = ['Unresolved', 'Needs conversation', 'Waiting for information', 'Agreement reached', 'Testing solution', 'Resolved', 'Recurring'];
 export const BUCKETS = ['facts', 'interpretation', 'feeling', 'assumption', 'theirs'];

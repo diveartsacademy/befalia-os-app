@@ -308,6 +308,65 @@ function bucketsOf(body) {
   return buckets;
 }
 
+async function personContext(body, H) {
+  const personId = normId(body && body.personId);
+  const person = clip(body && (body.person || body.name), 80);
+  if (!personId && !person) return '';
+  const bits = [];
+  if (person) bits.push('Person: ' + person + (body.circle ? ' · ' + clip(body.circle, 40) : ''));
+  if (personId) {
+    try {
+      const blocks = await readBlocks(personId, H);
+      const notes = clip(textFromBlocks(blocks) || blocks.map((b) => {
+        const node = b && b[b.type];
+        return ((node && node.rich_text) || []).map((x) => x.plain_text || '').join('');
+      }).join('\n'), 2000);
+      if (notes) bits.push('Profile notes:\n' + notes);
+    } catch (e) { /* profile notes stay optional */ }
+  }
+  try {
+    const chat = await import('./_chat.js');
+    const chatRouteDb = nid(process.env.CHAT_REPORT_DB_ID) || chat.chooseDb(await listChildren(H), chat.DB_TITLE);
+    if (chatRouteDb) {
+      const found = [];
+      let cursor;
+      for (let i = 0; i < 5 && found.length < 4; i++) {
+        const q = { page_size: 50 };
+        if (cursor) q.start_cursor = cursor;
+        const d = await notion('/databases/' + chatRouteDb + '/query', H, { method: 'POST', body: q });
+        for (const pg of d.results || []) {
+          if (pg.archived || pg.in_trash) continue;
+          const row = chat.mapSummary(pg);
+          if (chat.isMeter(row)) continue;
+          if (!chat.matchesPerson(row, { personId, name: person })) continue;
+          found.push(row);
+          if (found.length >= 4) break;
+        }
+        if (!d.has_more) break;
+        cursor = d.next_cursor;
+      }
+      for (const row of found) {
+        const blocks = await readBlocks(row.id, H);
+        const parsed = chat.parseBody(chat.textFromBlocks(blocks));
+        const report = parsed && parsed.report;
+        if (!report) continue;
+        bits.push('Past Chat Report (' + (row.when || '') + '): ' + clip(report.title, 120) + '. ' + clip(report.verdict, 400) + (report.theirRead ? ' Their read: ' + clip(report.theirRead, 280) : ''));
+      }
+    }
+  } catch (e) { /* past reports stay optional */ }
+  try {
+    const db = await resolveDb(H, { create: false });
+    if (db) {
+      const rows = await readRows(db, H);
+      const parts = split(rows);
+      parts.cases.filter((r) => matchesPerson(r, { personId, name: person })).slice(0, 4).forEach((c) => {
+        bits.push('Past case: ' + clip(c.title || c.person, 120) + (c.status ? ' · ' + c.status : ''));
+      });
+    }
+  } catch (e) { /* past cases stay optional */ }
+  return clip(bits.join('\n\n'), 6000);
+}
+
 async function runAi(action, body, today) {
   if (!aiOn()) return { status: 200, payload: { ok: true, ai: false } };
   const H = headers(true);
@@ -327,6 +386,8 @@ async function runAi(action, body, today) {
     if (!what) throw fail('Say what happened before asking for a sort.');
     const emotion = clip(body.emotion, 40);
     user = 'Situation to sort:\n"""\n' + what + '\n"""' + (emotion ? ('\n\nHer emotion label: ' + emotion) : '');
+    const ctx = await personContext(body, H);
+    if (ctx) user += '\n\nWhat she already knows about this person, including past Chat Reports and cases. Use it. Do not invent more:\n"""\n' + ctx + '\n"""';
   } else {
     buckets = bucketsOf(body);
     const mine = cleanMine(body.mine);
@@ -338,6 +399,8 @@ async function runAi(action, body, today) {
     const packed = JSON.stringify({ buckets, mine, issue });
     system = CARD_SYSTEM;
     user = 'Notes she edited:\n"""\n' + packed.slice(0, 18000) + '\n"""';
+    const ctx = await personContext(body, H);
+    if (ctx) user += '\n\nWhat she already knows about this person, including past Chat Reports and cases. Use it. Do not invent more:\n"""\n' + ctx + '\n"""';
   }
   const text = await callModel(system, user);
   const parsed = parseModelJson(text);

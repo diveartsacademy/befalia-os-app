@@ -23,7 +23,8 @@
   var S = {
     screen: 'home', reports: [], ai: true, notion: '', loaded: false, loading: false,
     err: '', msg: '', busy: false, chatType: '', you: '', filename: '', text: '',
-    zipBase64: '', preview: null, record: null, paste: ''
+    zipBase64: '', preview: null, record: null, paste: '', images: [],
+    personId: '', person: '', circle: ''
   };
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -96,7 +97,7 @@
 
   function homeHtml() {
     var html = '<h2><span class="ic">💬</span>Chat Report</h2>';
-    html += '<p class="blurb">Upload a chat. Get an honest read of what is really going on, including your half.</p>';
+    html += '<p class="blurb">Paste a chat, upload an export, or add screenshots. Get an honest read of what ' + esc(S.person || 'they') + ' likely means, the tone, flags, and replies in your voice.</p>';
     html += '<div class="cr-actions"><button type="button" class="gold-btn" data-act="new" style="height:46px;padding:0 18px">+ Read a chat</button></div>';
     if (!S.ai) html += '<p class="cr-sub" style="margin-top:10px">Reports need ANTHROPIC_API_KEY on the server. Past reports still open.</p>';
     html += '<div class="sensitive" style="margin-top:12px">';
@@ -121,6 +122,9 @@
     html += '<label class="cr-drop"><strong>' + (S.filename ? esc(S.filename) : 'Choose a chat export') + '</strong>';
     html += '<span>WhatsApp .txt or .zip · iMessage · Instagram · Messenger · LINE · KakaoTalk</span>';
     html += '<input type="file" data-file accept=".txt,.zip,.json,text/plain,application/zip,application/json" hidden></label>';
+    html += '<label class="cr-drop"><strong>' + (S.images.length ? (S.images.length + ' screenshot' + (S.images.length === 1 ? '' : 's')) : 'Or add chat screenshots') + '</strong>';
+    html += '<span>Up to 4 photos. They are read, then not stored.</span>';
+    html += '<input type="file" data-shots accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden></label>';
     html += '<p class="hint">Or paste the chat</p>';
     html += '<textarea class="fld" data-field="paste" placeholder="Paste the exported chat here">' + esc(S.paste) + '</textarea>';
     html += '<p class="cr-kicker" style="margin-top:14px">What kind of chat is this?</p><div class="cr-types">';
@@ -175,6 +179,8 @@
       html += '<h4 style="margin-top:12px">Interest</h4>' + bars(r.split, 'interestPct');
       html += '</section>';
     }
+    if (r.tone) html += '<section class="cr-sec"><h4>Tone</h4><p>' + esc(r.tone) + '</p></section>';
+    if (r.theirRead) html += '<section class="cr-sec"><h4>What they likely mean</h4><p>' + esc(r.theirRead) + '</p></section>';
     if (r.yourHalf) html += '<section class="cr-sec"><h4>Your half</h4><p>' + esc(r.yourHalf) + '</p></section>';
     if (r.whereYouStand) html += '<section class="cr-sec"><h4>Where you stand</h4><p>' + esc(r.whereYouStand) + '</p></section>';
     if (r.whoDidTheWork) html += '<section class="cr-sec"><h4>Who did the work</h4><p>' + esc(r.whoDidTheWork) + '</p></section>';
@@ -195,6 +201,11 @@
     } else {
       html += '<section class="cr-sec"><h4>Red flags</h4><p>None that rise to a clear flag in this export.</p></section>';
     }
+    if (r.greenFlags && r.greenFlags.length) {
+      html += '<section class="cr-sec"><h4>Green flags</h4><ul class="cr-list">';
+      r.greenFlags.forEach(function (x) { html += '<li>' + esc(x) + '</li>'; });
+      html += '</ul></section>';
+    }
     (r.people || []).forEach(function (p) {
       html += '<section class="cr-sec"><h4>' + esc(p.name) + (p.isYou ? ' · you' : '') + '</h4><p>' + esc(p.read || '') + '</p>';
       (p.quotes || []).forEach(function (q) { html += '<p class="cr-quote">“' + esc(q) + '”</p>'; });
@@ -209,6 +220,7 @@
     html += listBlock('Keep doing', r.keepDoing);
     html += listBlock('Stop doing', r.stopDoing);
     html += listBlock('Try saying', r.trySaying);
+    html += listBlock('Replies in your voice', r.replies);
     if (r.stats) {
       html += '<section class="cr-sec"><h4>Counted from the chat</h4>';
       html += '<p>' + (r.stats.messages || 0) + ' messages' + (r.stats.from ? ' · ' + esc(pretty(r.stats.from)) + ' to ' + esc(pretty(r.stats.to)) : '') + '</p>';
@@ -242,7 +254,10 @@
   }
 
   function api(method, body, query) {
-    return fetch('/api/notion?chat=1' + (query || ''), {
+    var extra = query || '';
+    if (S.personId) extra += '&personId=' + encodeURIComponent(S.personId);
+    else if (S.person) extra += '&name=' + encodeURIComponent(S.person);
+    return fetch('/api/notion?chat=1' + extra, {
       method: method,
       headers: headers(),
       body: body ? JSON.stringify(body) : undefined
@@ -277,8 +292,9 @@
   }
 
   function payload() {
-    var body = { chat: true, filename: S.filename || 'chat.txt' };
-    if (S.zipBase64) body.zipBase64 = S.zipBase64;
+    var body = { chat: true, filename: S.filename || 'chat.txt', personId: S.personId || '', person: S.person || '', relation: S.circle || '' };
+    if (S.images && S.images.length) body.images = S.images;
+    else if (S.zipBase64) body.zipBase64 = S.zipBase64;
     else body.text = S.text || S.paste || '';
     return body;
   }
@@ -289,6 +305,7 @@
     S.filename = file.name || 'chat.txt';
     S.preview = null;
     S.you = '';
+    S.images = [];
     var zip = /\.zip$/i.test(S.filename) || file.type === 'application/zip';
     var reader = new FileReader();
     reader.onload = function () {
@@ -315,13 +332,14 @@
   function parseNow() {
     if (S.busy) return;
     var body = payload();
-    if (!body.zipBase64 && !String(body.text || '').trim()) { S.err = 'Upload a chat export, or paste the chat.'; draw(); return; }
+    if (!body.zipBase64 && !(body.images && body.images.length) && !String(body.text || '').trim()) { S.err = 'Upload a chat export, add screenshots, or paste the chat.'; draw(); return; }
     S.busy = true;
     S.err = '';
     draw();
     api('POST', Object.assign({ action: 'parse' }, body)).then(function (x) {
       S.busy = false;
       if (!x.ok || x.j.ok === false || !x.j.preview) { S.err = (x.j && x.j.error) || 'Could not read that chat.'; draw(); return; }
+      if (x.j.text) { S.text = x.j.text; S.paste = x.j.text; S.images = []; }
       S.preview = x.j.preview;
       S.ai = x.j.ai !== false;
       if (!S.you && S.preview.speakers && S.preview.speakers.length === 2) {
@@ -356,6 +374,7 @@
       S.text = '';
       S.paste = '';
       S.zipBase64 = '';
+      S.images = [];
       draw();
     }).catch(function (e) {
       S.busy = false;
@@ -367,13 +386,14 @@
 
   function parseThenAnalyze() {
     var body = payload();
-    if (!body.zipBase64 && !String(body.text || '').trim()) { S.err = 'Upload a chat export, or paste the chat.'; draw(); return; }
+    if (!body.zipBase64 && !(body.images && body.images.length) && !String(body.text || '').trim()) { S.err = 'Upload a chat export, add screenshots, or paste the chat.'; draw(); return; }
     S.busy = true;
     S.err = '';
     draw();
     api('POST', Object.assign({ action: 'parse' }, body)).then(function (x) {
       S.busy = false;
       if (!x.ok || x.j.ok === false || !x.j.preview) { S.err = (x.j && x.j.error) || 'Could not read that chat.'; draw(); return; }
+      if (x.j.text) { S.text = x.j.text; S.paste = x.j.text; S.images = []; }
       S.preview = x.j.preview;
       if (!S.you && S.preview.speakers) {
         var guess = S.preview.speakers.filter(function (p) { return /befa|befalia/i.test(p.name); })[0];
@@ -465,6 +485,7 @@
     var el = e.target;
     if (!el) return;
     if (el.hasAttribute && el.hasAttribute('data-file') && el.files && el.files[0]) readFile(el.files[0]);
+    if (el.hasAttribute && el.hasAttribute('data-shots') && el.files && el.files.length) readShots(el.files);
     if (el.getAttribute && el.getAttribute('data-field') === 'paste') {
       S.paste = el.value;
       S.text = el.value;
@@ -486,6 +507,51 @@
     });
   }
 
+  function readShots(files) {
+    var list = Array.prototype.slice.call(files || [], 0, 4);
+    if (!list.length) return;
+    S.err = '';
+    S.preview = null;
+    S.you = '';
+    S.zipBase64 = '';
+    S.text = '';
+    S.paste = '';
+    S.filename = list.length + ' screenshot' + (list.length === 1 ? '' : 's');
+    S.images = [];
+    var left = list.length;
+    list.forEach(function (file) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var raw = String(reader.result || '');
+        var comma = raw.indexOf(',');
+        S.images.push({ mediaType: file.type || 'image/jpeg', data: comma >= 0 ? raw.slice(comma + 1) : raw });
+        left -= 1;
+        if (!left) draw();
+      };
+      reader.onerror = function () { S.err = 'Could not read that screenshot.'; draw(); };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  window.chatOpenFor = function (person) {
+    person = person || {};
+    var nextId = person.id || '';
+    var nextName = person.name || '';
+    if (S.personId !== nextId || S.person !== nextName) {
+      S.personId = nextId;
+      S.person = nextName;
+      S.circle = person.circle || person.relation || '';
+      S.screen = 'home';
+      S.loaded = false;
+      S.reports = [];
+      S.record = null;
+      S.preview = null;
+      S.images = [];
+      S.err = '';
+      S.msg = '';
+    }
+    window.chatOpen();
+  };
   window.chatOpen = function () {
     var root = document.getElementById(ROOT);
     if (!root) return;

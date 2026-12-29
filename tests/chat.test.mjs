@@ -282,7 +282,7 @@ await t('parse returns names, analyze needs the AI key, and a finished report sa
   const parsed = await run('POST', { chat: true, action: 'parse', text: SAMPLE, filename: 'WhatsApp Chat with Raka.txt' });
   assert.equal(parsed.s, 200);
   assert.equal(parsed.j.preview.speakers.length, 2);
-  const noAi = await run('POST', { chat: true, action: 'analyze', chatType: 'situationship', you: 'Befa', text: SAMPLE, filename: 'chat.txt' });
+  const noAi = await run('POST', { chat: true, action: 'analyze', chatType: 'situationship', you: 'Befa', person: 'Raka', personId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', text: SAMPLE, filename: 'chat.txt' });
   assert.equal(noAi.j.ai, false);
   assert.match(noAi.j.error, /ANTHROPIC_API_KEY/);
   process.env.ANTHROPIC_API_KEY = 'anthropic-test';
@@ -290,7 +290,7 @@ await t('parse returns names, analyze needs the AI key, and a finished report sa
   console.log = function () { logged.push(Array.from(arguments).join(' ')); };
   let saved;
   try {
-    saved = await run('POST', { chat: true, action: 'analyze', chatType: 'situationship', you: 'Befa', text: SAMPLE + '\n[07/01/2026, 13.00.00] Befa: ' + SECRET, filename: 'chat.txt' });
+    saved = await run('POST', { chat: true, action: 'analyze', chatType: 'situationship', you: 'Befa', person: 'Raka', personId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', text: SAMPLE + '\n[07/01/2026, 13.00.00] Befa: ' + SECRET, filename: 'chat.txt' });
   } finally { console.log = origLog; }
   assert.equal(saved.s, 200);
   assert.equal(saved.j.ok, true);
@@ -304,6 +304,11 @@ await t('parse returns names, analyze needs the AI key, and a finished report sa
   const list = await run('GET');
   assert.equal(list.j.reports.length, 1);
   assert.match(list.j.reports[0].people, /Befa/);
+  assert.equal(list.j.reports[0].person, 'Raka');
+  const mine = await run('GET', null, 'os-key', { personId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' });
+  assert.equal(mine.j.reports.length, 1);
+  const other = await run('GET', null, 'os-key', { personId: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' });
+  assert.equal(other.j.reports.length, 0);
   assert.equal(list.j.reports[0].chatType, 'situationship');
   const one = await run('GET', null, 'os-key', { id: saved.j.record.id });
   assert.match(one.j.record.body.report.yourHalf, /maybe/);
@@ -364,9 +369,18 @@ await t('a plain notion call is not a chat write, and relate stays wired', async
   assert.equal(isChatRequest({ query: { relate: '1' }, url: '/api/notion?relate=1', body: { relate: true } }), false);
   assert.equal(isRelateRequest({ query: { chat: '1' }, url: '/api/notion?chat=1', body: { chat: true } }), false);
   const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(html, /chat-root/);
+  assert.match(html, /people-root/);
   assert.match(html, /chat-panel\.js/);
-  assert.match(html, /chatOpen/);
+  assert.match(html, /people-panel\.js/);
+  assert.match(html, /peopleOpen/);
 });
+
+await t('loose screenshot lines parse, and a report can sit on one person', () => {
+  const loose = chat.parseLooseChat('Befa: are we still on?\nRaka: maybe later');
+  assert.equal(loose.length, 2);
+  assert.equal(chat.matchesPerson({ personId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', person: 'Raka', people: 'Befa, Raka' }, { personId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }), true);
+  assert.equal(chat.decodeImages({ images: [] }).length, 0);
+});
+
 
 console.log(n + ' chat tests passed');
