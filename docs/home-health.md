@@ -52,6 +52,8 @@ HealthKit has no website API. The realistic automatic path:
 
 iOS may skip a background run if the phone stays locked. Open the Health tab the next morning if a day is missing.
 
+To-do sync with Apple Reminders, and the Siri phrases **Befa list** and **tambah tugas**, use this same `HEALTH_INGEST_KEY` and `x-health-key` header. Setup is in `docs/apple-watch.md`.
+
 ### Health Auto Export
 
 Install Health Auto Export, add a REST API automation, JSON v2, same URL, header `Authorization: Bearer <HEALTH_INGEST_KEY>`. Include steps, heart, HRV, sleep, workouts. Cycle Tracking can be included if those samples exist in Apple Health.

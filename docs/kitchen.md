@@ -17,7 +17,7 @@ Starter human recipes are saved as **To Try**. Kai treat ideas are saved for scr
 ## Safe setup (do this after reviewing the PR)
 
 1. Keep the Health page shared with the Befalia OS Notion integration. It already is if Health notes load.
-2. No new required environment variable. Existing `OS_KEY` and `NOTION_TOKEN` are enough.
+2. Existing `OS_KEY` and `NOTION_TOKEN` still open Kitchen. Recipe photos need `OPENAI_API_KEY` in Vercel. Optional: `OPENAI_IMAGE_MODEL` (default `dall-e-3`) and `KITCHEN_IMAGE_DAILY_CAP` (default 30). Without the key, cards show a letter placeholder.
 3. Optional: `KITCHEN_DB_ID` if you create the database by hand.
 4. Optional: `ANTHROPIC_API_KEY` for Ask My Chef. If it is unset, local English and Bahasa parsing still works and nothing is invented.
 5. Optional: `KITCHEN_DAILY_CAP` (default 20) limits Ask My Chef calls per WITA day.
