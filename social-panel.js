@@ -1,12 +1,12 @@
-/* social-panel.js — Personal social desk (19 Nov 2026).
+/* social-panel.js — Personal social desk (19 Nov 2026, auto-sync 29 Dec 2026).
    ---------------------------------------------------------------------------
    Befa's own accounts, confirmed by her:
      Instagram @befalia and @mermaidbefa (8 Nov 2026)
      TikTok @befalia and YouTube UCD8NyW-e1aadBdEulOxC3eA (19 Nov 2026)
    The desk is Scout (trends), Sonar (numbers, never invented) and Muse
-   (the plan). Manual entry is the source. Connect with Zernio stays
-   disabled until she asks, because each extra account adds a monthly cost.
-   Nothing here calls Zernio, and no key is in this file.
+   (the plan). Connected accounts refresh every day. Manual entry stays as
+   a fallback. Connect with Zernio stays disabled until she asks, because
+   each extra account adds a monthly cost. Nothing here holds a key.
    --------------------------------------------------------------------------- */
 (function () {
   'use strict';
@@ -20,7 +20,7 @@
     { key: 'posts', label: 'Posts' }
   ];
   var STATUS = ['Idea', 'Drafting', 'Ready', 'Posted', 'Parked'];
-  var S = { data: null, err: '', loading: false, msg: '', conflict: null, pending: null };
+  var S = { data: null, err: '', loading: false, syncing: false, msg: '', conflict: null, pending: null };
 
   function headers() { return (typeof osHeaders === 'function') ? osHeaders() : { 'Content-Type': 'application/json' }; }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -70,7 +70,10 @@
       s.textContent = [
         '#soc-root{margin-top:14px;}',
         '#soc-root .soc-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin:0 0 16px;}',
-        '#soc-root .soc-metrics .card{margin:0;min-height:0;}',
+        '#soc-root .soc-metrics .card{margin:0;min-height:0;min-width:0;overflow:hidden;}',
+        '#soc-root .card h2{flex-wrap:nowrap;align-items:flex-start;overflow-wrap:anywhere;}',
+        '#soc-root .card h2 .ic,#soc-root .card h2 .badge{flex:0 0 auto;}',
+        '#soc-root .card h2 .badge{margin-top:2px;}',
         '#soc-root .card:hover{transform:none;}',
         '#soc-root .soc-form{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;}',
         '#soc-root .soc-form .wide{grid-column:1/-1;}',
@@ -79,7 +82,10 @@
         '#soc-root .gold-btn:disabled,#soc-root .gold-btn[disabled]{opacity:.45;cursor:not-allowed;filter:none;transform:none;box-shadow:none;}',
         '#soc-root .soc-spark{display:block;margin-top:8px;}',
         '#soc-root textarea.fld{min-height:74px;resize:vertical;}',
-        '#soc-root .soc-kept{color:var(--dim);}'
+        '#soc-root .soc-kept{color:var(--dim);}',
+        '#soc-root .soc-connect{margin:10px 0;padding:10px 12px;border:1px solid var(--aqualine);border-radius:12px;}',
+        '#soc-root .soc-recent{margin:8px 0 0;padding:0;list-style:none;}',
+        '#soc-root .soc-recent li{font-size:12px;color:var(--muted);margin:4px 0;}'
       ].join('\n');
       document.head.appendChild(s);
     } catch (e) {}
@@ -103,11 +109,20 @@
     return '<div class="note-hint">' + esc(formatDay(cmp.prev, 'Month')) + ' to ' + esc(formatDay(cmp.last, 'Month')) + '. ' + esc(bits.join(' · ')) + '</div>';
   }
 
-  function tiles(row, platform) {
+  function connectOf(account) {
+    var c = (S.data && S.data.connect) || {};
+    if (!account) return { ready: false, state: 'connect', setup: '/social-setup.html' };
+    if (account.platform === 'youtube') return c.youtube || { ready: false, state: 'connect', setup: '/social-setup.html' };
+    if (account.platform === 'tiktok') return c.tiktok || { ready: false, state: 'connect', setup: '/social-setup.html' };
+    return (c.instagram && c.instagram[account.key]) || { ready: false, state: 'connect', setup: '/social-setup.html' };
+  }
+
+  function tiles(row, platform, connect) {
     var html = '<div class="stat-grid">';
+    var missing = connect && !connect.ready ? ' · Connect' : ' · not logged';
     CORE.forEach(function (c) {
       var v = row ? row[c.key] : null;
-      html += '<div class="stat-tile"><div class="stat-num">' + esc(formatMetric(v)) + '</div><div class="stat-lab">' + esc(c.label) + (v == null ? ' · not logged' : '') + '</div></div>';
+      html += '<div class="stat-tile"><div class="stat-num">' + esc(formatMetric(v)) + '</div><div class="stat-lab">' + esc(c.label) + (v == null ? missing : '') + '</div></div>';
     });
     var specs = (S.data.extras && S.data.extras[platform]) || [];
     specs.forEach(function (spec) {
@@ -119,11 +134,37 @@
     return html;
   }
 
-  function sourceLine(row) {
-    if (!row) return '<div class="note-hint">No numbers yet. Sonar leaves this empty until you log one.</div>';
-    var src = row.source === 'Zernio' ? 'Zernio' : 'Manual';
+  function sourceLine(row, connect) {
+    if (!row) {
+      if (connect && !connect.ready) return '<div class="note-hint">Connect this account so the numbers can update on their own.</div>';
+      return '<div class="note-hint">No numbers yet. Tap Refresh, or log a snapshot by hand.</div>';
+    }
+    var src = row.source || 'Manual';
     var saved = formatWita(row.recordedAt);
     return '<div class="note-hint">' + esc(src) + ' · as of ' + esc(formatDay(row.when, row.grain)) + (saved ? ' · saved ' + esc(saved) : '') + '</div>';
+  }
+
+  function connectHtml(account, connect) {
+    if (!connect || connect.ready) return '';
+    var setup = connect.setup || (S.data && S.data.setup) || '/social-setup.html';
+    var html = '<div class="soc-connect"><div class="note-hint"><strong>Connect</strong> · ' + esc(connect.reason || 'This account is not connected yet.') + '</div>';
+    html += '<div class="foot">';
+    if (connect.action === 'tiktok') html += '<button class="gold-btn" type="button" data-act="tiktok">Connect TikTok</button>';
+    html += '<a href="' + esc(setup) + '">Setup steps →</a></div></div>';
+    return html;
+  }
+
+  function recentHtml(row) {
+    var list = row && Array.isArray(row.recent) ? row.recent : [];
+    if (!list.length) return '';
+    var html = '<ul class="soc-recent">';
+    list.forEach(function (v) {
+      var bits = [v.title || 'Video'];
+      if (v.views != null) bits.push(formatMetric(v.views) + ' views');
+      if (v.likes != null) bits.push(formatMetric(v.likes) + ' likes');
+      html += '<li>' + esc(bits.join(' · ')) + '</li>';
+    });
+    return html + '</ul>';
   }
 
   function historyHtml(items) {
@@ -140,11 +181,14 @@
   function cardHtml(card) {
     var a = card.account;
     var row = card.headline;
+    var connect = connectOf(a);
     return '<div class="card" data-no-tools data-account="' + esc(a.key) + '">'
       + '<h2><span class="ic">' + (a.platform === 'youtube' ? '▶' : (a.platform === 'tiktok' ? '♪' : '◎')) + '</span>' + esc(accountLabel(a)) + '<span class="badge">Personal</span></h2>'
       + '<div class="blurb">Live account. Confirmed ' + esc(formatDay(a.confirmed)) + '.</div>'
-      + sourceLine(row)
-      + tiles(row, a.platform)
+      + connectHtml(a, connect)
+      + sourceLine(row, connect)
+      + tiles(row, a.platform, connect)
+      + recentHtml(row)
       + spark(card.spark, 'Followers by month for ' + accountLabel(a))
       + compareHtml(card.compare)
       + (card.days ? '<div class="note-hint">' + card.days + ' daily ' + (card.days === 1 ? 'entry' : 'entries') + ' logged.</div>' : '')
@@ -226,15 +270,16 @@
     var html = '';
     html += '<div class="card feature" data-no-tools>'
       + '<h2><span class="ic">📣</span>Personal accounts<span class="badge">Personal</span></h2>'
-      + '<div class="blurb">This desk is Scout, Sonar and Muse. Scout names a trend by its title and mood, and never downloads audio. Sonar reads only a number you log, and never fills a gap. Muse plans the hook, the script and the caption.</div>'
+      + '<div class="blurb">This desk is Scout, Sonar and Muse. Scout names a trend by its title and mood, and never downloads audio. Sonar reads the numbers that were synced or logged, and never fills a gap. Muse plans the hook, the script and the caption.</div>'
       + '<div class="sm-links">' + links + '</div>'
-      + '<div class="foot"><button class="link-btn" type="button" data-act="refresh">Refresh</button>'
+      + '<div class="foot"><button class="link-btn" type="button" data-act="refresh"' + (S.syncing ? ' disabled' : '') + '>' + (S.syncing ? 'Refreshing…' : 'Refresh') + '</button>'
       + (d.notion && d.notion.ideas ? '<a href="' + esc(d.notion.ideas) + '" target="_blank" rel="noopener">Content ideas →</a>' : '')
       + (d.notion && d.notion.plan ? '<a href="' + esc(d.notion.plan) + '" target="_blank" rel="noopener">Monetization plan →</a>' : '')
+      + '<a href="' + esc(d.setup || '/social-setup.html') + '">Setup steps →</a>'
       + '</div></div>';
     html += '<div class="soc-metrics">' + (d.cards || []).map(cardHtml).join('') + '</div>';
     html += '<div class="card" data-no-tools><h2><span class="ic">📊</span>Log a snapshot</h2>'
-      + '<div class="blurb">Sonar keeps what you type. A blank stays blank. The same account and date is kept, not replaced.</div>'
+      + '<div class="blurb">Manual fallback. Sonar keeps what you type. A blank stays blank. The same account and date is kept, not replaced. A daily sync will not overwrite a number you logged yourself.</div>'
       + '<div class="soc-form">'
       + '<label class="wide">Account<select class="fld" id="soc-account">' + options(accounts, first) + '</select></label>'
       + '<label>Grain<select class="fld" id="soc-grain"><option value="Month">Month</option><option value="Day">Day</option></select></label>'
@@ -382,7 +427,8 @@
     var b = e.target.closest('[data-act]');
     if (!b || b.getAttribute('data-act') === 'status') return;
     var act = b.getAttribute('data-act');
-    if (act === 'refresh') { load(); return; }
+    if (act === 'refresh') { refreshNow(); return; }
+    if (act === 'tiktok') { startTikTok(); return; }
     if (act === 'save-snap') { saveSnap(false); return; }
     if (act === 'correct') { saveSnap(true); return; }
     if (act === 'save-idea') { saveIdea(); return; }
@@ -429,6 +475,12 @@
     root.addEventListener('change', onChange);
   }
 
+  function applyDesk(j) {
+    S.data = j;
+    S.err = '';
+    draw();
+  }
+
   function load() {
     var root = document.getElementById(ROOT);
     if (!root || S.loading) return;
@@ -442,9 +494,7 @@
     }).then(function (x) {
       S.loading = false;
       if (!x.ok || x.j.ok === false) { S.err = x.j.error || 'Could not load.'; if (!S.data) draw(); else toast(S.err, false); return; }
-      S.data = x.j;
-      S.err = '';
-      draw();
+      applyDesk(x.j);
     }).catch(function (e) {
       S.loading = false;
       if (e && e.message === 'key') return;
@@ -453,11 +503,43 @@
     });
   }
 
+  function refreshNow() {
+    var root = document.getElementById(ROOT);
+    if (!root || S.syncing) return;
+    S.syncing = true;
+    if (S.data) draw();
+    post('sync').then(function (x) {
+      S.syncing = false;
+      if (x.j && x.j.view) applyDesk(x.j.view);
+      else load();
+      if (x.j && x.j.skipped) toast(x.j.message || 'Connect an account, then refresh again.', false);
+      else if (x.j && x.j.ok === false) toast(x.j.message || 'Refresh did not finish. Logged numbers are unchanged.', false);
+      else toast('Accounts refreshed', true);
+    }).catch(function (e) {
+      S.syncing = false;
+      if (e && e.message === 'key') return;
+      toast('Refresh failed. Try again.', false);
+      if (S.data) draw();
+    });
+  }
+
+  function startTikTok() {
+    post('tiktok-start').then(function (x) {
+      if (!x.j.ok || !x.j.url) { toast(x.j.error || 'TikTok connect is not ready. Open Setup steps.', false); return; }
+      window.location.href = x.j.url;
+    }).catch(function (e) { if (!(e && e.message === 'key')) toast('TikTok connect failed', false); });
+  }
+
   window.socOpen = function () {
     var root = document.getElementById(ROOT);
     if (!root) return;
     css();
     bind(root);
+    try {
+      var q = new URLSearchParams(window.location.search || '');
+      if (q.get('tiktok') === 'connected') toast('TikTok connected', true);
+      else if (q.get('tiktok')) toast('TikTok connect did not finish. Open Setup steps.', false);
+    } catch (e) {}
     if (!S.data && !S.loading) load();
   };
 
@@ -467,6 +549,7 @@
     S.err = '';
     S.msg = '';
     S.conflict = null;
+    S.syncing = false;
     css();
     var root = document.getElementById(ROOT);
     bind(root);

@@ -21,6 +21,7 @@ export function isSocialRequest(req) {
   if (q.social === '1' || q.social === 1 || q.social === true) return true;
   const url = String((req && req.url) || '');
   if (url.indexOf('/api/social') !== -1 || url.indexOf('social=1') !== -1) return true;
+  if (url.indexOf('tiktok-callback') !== -1 || url.indexOf('social-cron') !== -1) return true;
   let body = req && req.body;
   if (typeof body === 'string') { try { body = JSON.parse(body || '{}'); } catch (e) { body = null; } }
   return !!(body && body.social === true);

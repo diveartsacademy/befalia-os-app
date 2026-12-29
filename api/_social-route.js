@@ -1,4 +1,4 @@
-// Personal social desk (19 Nov 2026).
+// Personal social desk (19 Nov 2026, auto-sync 29 Dec 2026).
 //
 // This file starts with an underscore so Vercel does not deploy it as its
 // own serverless function. The Hobby plan allows 12, and this app already
@@ -8,7 +8,10 @@
 //   GET ?check=1   counts only, no key, no numbers, no handles. Does not
 //                  create the database.
 //   GET            the desk: personal accounts, logged snapshots, ideas,
-//                  earnings. Needs the OS key.
+//                  earnings, and which accounts still need Connect.
+//                  Needs the OS key.
+//   GET ?cron=1    daily platform sync. Needs Authorization: Bearer CRON_SECRET.
+//   GET /tiktok-callback  TikTok Login Kit return. Signed state, no OS key.
 //   POST snapshot  one dated reading. A blank stays blank. The same account,
 //                  grain and date is refused (409) unless correct:true, which
 //                  keeps the earlier row and adds this one.
@@ -16,32 +19,47 @@
 //                  Also appends a line to the Content Ideas page.
 //   POST earning   a date, a platform, and an amount or an outcome.
 //   POST status    changes only the status of an idea already on the board.
-//   POST sync      read-only Zernio pull. Does nothing until a personal
-//                  account id is set. Never overwrites a row that exists.
-//                  On failure the logged rows are unchanged.
+//   POST sync      YouTube, Instagram and TikTok pull, then optional Zernio.
+//                  Auto rows for today and this month are replaced. A Manual
+//                  row for the same slot is left as it is.
+//   POST tiktok-start  returns the TikTok authorize URL. Needs the OS key.
 //
 // Storage is a Notion database "Personal Social Tracker" under Social Media
 // (SOCIAL_DB_ID overrides the find-or-create). Not DiveArts public.social_metrics.
-// The Zernio key never leaves the server.
+// Platform keys and refreshed tokens never leave the server.
 import { requireKey } from './_auth.js';
+import { cronAuthorized } from './_daily.js';
 import {
   DB_TITLE, SOCIAL_PAGE, IDEAS_PAGE, databaseSchema, chooseDb, witaDate, notionUrl,
   cleanSnapshot, cleanIdea, cleanEarning, toProperties, mapPage, sameSlot,
-  viewModel, ideaLine, counts, IDEA_STATUS,
+  viewModel, ideaLine, counts, IDEA_STATUS, isAutoSource,
 } from './_social.js';
 import { pullZernio, zernioStatus } from './_zernio-sync.js';
+import {
+  SETUP_PATH, VAULT_TITLE, connectStatus, pullPlatforms, parseVaultText, vaultText,
+  signTikTokState, checkTikTokState, tiktokRedirectUri, tiktokAuthorizeUrl,
+  exchangeTikTokCode, envVal,
+} from './_social-sync.js';
 
 const NOTION = 'https://api.notion.com/v1';
 const VERSION = '2022-06-28';
 
 let dbCache = null;
-export function resetDbCache() { dbCache = null; }
+let vaultCache = null;
+export function resetDbCache() { dbCache = null; vaultCache = null; }
 
 function nid(s) { return String(s || '').replace(/-/g, ''); }
 
 function send(res, status, body) {
   res.setHeader('Cache-Control', 'no-store');
   res.status(status).json(body);
+}
+
+function redirect(res, url) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.statusCode = 302;
+  res.setHeader('Location', url);
+  res.end();
 }
 
 async function notion(path, H, opts = {}) {
@@ -92,6 +110,19 @@ async function resolveDb(H, { create }) {
   });
   dbCache = nid(d.id);
   return dbCache;
+}
+
+async function ensureSourceOptions(db, H) {
+  try {
+    const d = await notion('/databases/' + db, H);
+    const current = (((d.properties || {}).Source || {}).select || {}).options || [];
+    const names = new Set(current.map((o) => o && o.name).filter(Boolean));
+    const wanted = ['Manual', 'Zernio', 'YouTube', 'Instagram', 'TikTok'];
+    if (wanted.every((n) => names.has(n))) return;
+    const options = current.map((o) => ({ name: o.name }));
+    for (const name of wanted) if (!names.has(name)) options.push({ name });
+    await notion('/databases/' + db, H, { method: 'PATCH', body: { properties: { Source: { select: { options } } } } });
+  } catch (e) { /* an older database still accepts Manual; auto rows retry next run */ }
 }
 
 async function readRows(db, H) {
@@ -148,9 +179,63 @@ function headers() {
   return { Authorization: 'Bearer ' + token, 'Notion-Version': VERSION, 'Content-Type': 'application/json' };
 }
 
-function desk(rows, today, db) {
+function pageTitle(block) {
+  return (block && block.child_page && block.child_page.title) || '';
+}
+
+function richPlain(arr) {
+  return (arr || []).map((x) => (x && x.plain_text != null ? x.plain_text : ((x && x.text && x.text.content) || ''))).join('');
+}
+
+async function readVault(H) {
+  if (vaultCache) return vaultCache;
+  const children = await listChildren(H);
+  const page = children.find((b) => b && b.type === 'child_page' && pageTitle(b) === VAULT_TITLE && b.id);
+  if (!page) {
+    vaultCache = { id: null, data: { instagram: {}, tiktok: null } };
+    return vaultCache;
+  }
+  const blocks = await notion('/blocks/' + nid(page.id) + '/children?page_size=20', H);
+  let text = '';
+  for (const b of blocks.results || []) {
+    if (b.type === 'code') text += richPlain(b.code && b.code.rich_text);
+    else if (b.type === 'paragraph') text += richPlain(b.paragraph && b.paragraph.rich_text);
+  }
+  vaultCache = { id: nid(page.id), data: parseVaultText(text) };
+  return vaultCache;
+}
+
+async function writeVault(H, data) {
+  const text = vaultText(data);
+  const chunks = [];
+  for (let i = 0; i < text.length; i += 1900) chunks.push({ type: 'text', text: { content: text.slice(i, i + 1900) } });
+  const code = { object: 'block', type: 'code', code: { language: 'json', rich_text: chunks.length ? chunks : [{ type: 'text', text: { content: '{}' } }] } };
+  const current = await readVault(H);
+  if (!current.id) {
+    const created = await notion('/pages', H, {
+      method: 'POST',
+      body: {
+        parent: { type: 'page_id', page_id: SOCIAL_PAGE },
+        properties: { title: { title: [{ type: 'text', text: { content: VAULT_TITLE } }] } },
+        children: [code],
+      },
+    });
+    vaultCache = { id: nid(created.id), data };
+    return;
+  }
+  const blocks = await notion('/blocks/' + current.id + '/children?page_size=20', H);
+  for (const b of blocks.results || []) {
+    try { await fetch(NOTION + '/blocks/' + nid(b.id), { method: 'DELETE', headers: H }); } catch (e) {}
+  }
+  await notion('/blocks/' + current.id + '/children', H, { method: 'PATCH', body: { children: [code] } });
+  vaultCache = { id: current.id, data };
+}
+
+function desk(rows, today, db, vault) {
   const view = viewModel(rows, today);
   view.zernio = zernioStatus();
+  view.connect = connectStatus(process.env, (vault && vault.data) || {});
+  view.setup = SETUP_PATH;
   view.notion.database = db ? notionUrl(db) : null;
   return view;
 }
@@ -175,6 +260,74 @@ async function saveSnapshot(body, rows, db, H, today) {
   return { saved, kept };
 }
 
+async function upsertAuto(row, rows, db, H) {
+  const existing = rows.find((r) => sameSlot(r, row));
+  if (existing && !isAutoSource(existing.source)) return { saved: 0, kept: 1 };
+  if (existing && isAutoSource(existing.source)) {
+    await notion('/pages/' + nid(existing.id), H, { method: 'PATCH', body: { properties: { Active: { checkbox: false } } } });
+    existing.active = false;
+  }
+  const inserted = await insertRow(row, db, H);
+  rows.push(inserted);
+  return { saved: 1, kept: 0 };
+}
+
+async function runSync(H, today) {
+  const vault = await readVault(H);
+  const pulled = await pullPlatforms({ env: process.env, vault: vault.data, fetchImpl: fetch, today });
+  const zernio = await pullZernio({ env: process.env });
+  const snapshots = [].concat(pulled.snapshots || [], zernio.snapshots || []);
+  const needDb = snapshots.length > 0;
+  const db = await resolveDb(H, { create: needDb });
+  if (db && needDb) await ensureSourceOptions(db, H);
+  let rows = db ? await readRows(db, H) : [];
+  let saved = 0;
+  let kept = 0;
+  if (db && snapshots.length) {
+    for (const row of snapshots) {
+      const result = await upsertAuto(row, rows, db, H);
+      saved += result.saved;
+      kept += result.kept;
+    }
+  }
+  const vaultChanged = JSON.stringify(pulled.vault || {}) !== JSON.stringify(vault.data || {});
+  if (vaultChanged && pulled.vault && (pulled.vault.tiktok || Object.keys(pulled.vault.instagram || {}).length)) {
+    try { await writeVault(H, pulled.vault); } catch (e) { /* next run retries the refresh */ }
+  }
+  const nextVault = vaultChanged ? { data: pulled.vault } : vault;
+  if (db) rows = await readRows(db, H);
+  const view = desk(rows, today, db, nextVault);
+  const skipped = pulled.skipped && zernio.skipped;
+  return {
+    ok: pulled.ok && (zernio.skipped || zernio.ok),
+    skipped,
+    saved,
+    kept,
+    fallback: (!pulled.ok || (!zernio.skipped && !zernio.ok) || kept) ? 'manual' : null,
+    errors: (pulled.errors || []).map((e) => ({ account: e.account, error: e.error })),
+    message: skipped
+      ? 'No platform credentials are set yet. Connect each account, or log a snapshot by hand.'
+      : (pulled.ok ? '' : 'One or more platforms did not answer. Logged numbers were left as they are.'),
+    view,
+  };
+}
+
+function queryOf(req) {
+  return (req && req.query) || {};
+}
+
+function isCron(req) {
+  const q = queryOf(req);
+  if (q.cron === '1' || q.cron === 1) return true;
+  return String((req && req.url) || '').indexOf('social-cron') !== -1;
+}
+
+function isTikTokCallback(req) {
+  const q = queryOf(req);
+  if (q.tiktok === 'callback') return true;
+  return String((req && req.url) || '').indexOf('tiktok-callback') !== -1;
+}
+
 export default async function handler(req, res) {
   try {
     if (req.method === 'GET' && req.query && (req.query.check === '1' || req.query.check === 1)) {
@@ -182,12 +335,53 @@ export default async function handler(req, res) {
       if (!token) { send(res, 200, { ok: false, error: 'NOTION_TOKEN is not set' }); return; }
       const H = headers();
       const db = await resolveDb(H, { create: false });
+      const status = connectStatus(process.env, {});
+      const ready = {
+        youtube: status.youtube.ready,
+        instagram: Object.values(status.instagram).filter((x) => x.ready).length,
+        tiktok: status.tiktok.ready,
+      };
       if (!db) {
-        send(res, 200, { ok: true, accounts: 4, database: false, snapshots: 0, ideas: 0, earnings: 0, zernioConfigured: zernioStatus().configured });
+        send(res, 200, { ok: true, accounts: 4, database: false, snapshots: 0, ideas: 0, earnings: 0, zernioConfigured: zernioStatus().configured, platformsReady: ready });
         return;
       }
       const c = counts(await readRows(db, H));
-      send(res, 200, { ok: true, accounts: 4, database: true, zernioConfigured: zernioStatus().configured, ...c });
+      send(res, 200, { ok: true, accounts: 4, database: true, zernioConfigured: zernioStatus().configured, platformsReady: ready, ...c });
+      return;
+    }
+
+    if (req.method === 'GET' && isTikTokCallback(req)) {
+      const q = queryOf(req);
+      const secret = envVal(process.env, 'OS_KEY') || envVal(process.env, 'CRON_SECRET');
+      const home = '/?social=tiktok';
+      if (q.error) { redirect(res, home + '&tiktok=denied'); return; }
+      if (!secret || !checkTikTokState(secret, q.state)) { redirect(res, home + '&tiktok=bad-state'); return; }
+      if (!process.env.NOTION_TOKEN) { redirect(res, home + '&tiktok=notion'); return; }
+      const exchanged = await exchangeTikTokCode({
+        env: process.env, code: q.code, redirectUri: tiktokRedirectUri(req, process.env),
+      });
+      if (!exchanged.ok) { redirect(res, home + '&tiktok=token'); return; }
+      const H = headers();
+      const vault = await readVault(H);
+      const next = { instagram: vault.data.instagram || {}, tiktok: exchanged.tokens };
+      await writeVault(H, next);
+      try { await runSync(H, witaDate()); } catch (e) {}
+      redirect(res, home + '&tiktok=connected');
+      return;
+    }
+
+    if (req.method === 'GET' && isCron(req)) {
+      const secret = process.env.CRON_SECRET;
+      if (!secret) { send(res, 500, { ok: false, error: 'CRON_SECRET env var is not set in Vercel, so the social sync refuses every request' }); return; }
+      const header = req.headers.authorization || req.headers.Authorization || '';
+      if (!cronAuthorized(header, secret)) { send(res, 401, { ok: false, error: 'unauthorised' }); return; }
+      if (!process.env.NOTION_TOKEN) { send(res, 500, { ok: false, error: 'NOTION_TOKEN env var is not set in Vercel' }); return; }
+      const H = headers();
+      const ran = await runSync(H, witaDate());
+      send(res, 200, {
+        ok: ran.ok, skipped: ran.skipped, saved: ran.saved, kept: ran.kept,
+        errors: (ran.errors || []).length, today: witaDate(),
+      });
       return;
     }
 
@@ -199,7 +393,9 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       const db = await resolveDb(H, { create: false });
       const rows = db ? await readRows(db, H) : [];
-      send(res, 200, desk(rows, today, db));
+      let vault = { data: { instagram: {}, tiktok: null } };
+      try { vault = await readVault(H); } catch (e) {}
+      send(res, 200, desk(rows, today, db, vault));
       return;
     }
 
@@ -211,39 +407,28 @@ export default async function handler(req, res) {
     if (action === 'list') {
       const db = await resolveDb(H, { create: false });
       const rows = db ? await readRows(db, H) : [];
-      send(res, 200, desk(rows, today, db));
+      let vault = { data: { instagram: {}, tiktok: null } };
+      try { vault = await readVault(H); } catch (e) {}
+      send(res, 200, desk(rows, today, db, vault));
+      return;
+    }
+
+    if (action === 'tiktok-start') {
+      const redirectUri = tiktokRedirectUri(req, process.env);
+      const secret = envVal(process.env, 'OS_KEY') || envVal(process.env, 'CRON_SECRET');
+      if (!envVal(process.env, 'TIKTOK_CLIENT_KEY') || !envVal(process.env, 'TIKTOK_CLIENT_SECRET')) {
+        send(res, 400, { ok: false, error: 'Add TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET in Vercel first.', setup: SETUP_PATH });
+        return;
+      }
+      if (!secret) { send(res, 500, { ok: false, error: 'OS_KEY is not set, so TikTok connect cannot start' }); return; }
+      const state = signTikTokState(secret);
+      send(res, 200, { ok: true, url: tiktokAuthorizeUrl({ env: process.env, redirectUri, state }) });
       return;
     }
 
     if (action === 'sync') {
-      // The body cannot name an account. Only the server env can.
-      const pulled = await pullZernio({ env: process.env });
-      const db = await resolveDb(H, { create: pulled.snapshots.length > 0 });
-      let rows = db ? await readRows(db, H) : [];
-      let saved = 0;
-      let kept = 0;
-      if (db && pulled.snapshots.length) {
-        for (const row of pulled.snapshots) {
-          if (rows.some((r) => sameSlot(r, row))) { kept++; continue; }
-          const inserted = await insertRow(row, db, H);
-          rows.push(inserted);
-          saved++;
-        }
-      }
-      const view = desk(rows, today, db);
-      if (pulled.skipped) {
-        send(res, 200, { ok: pulled.ok, skipped: true, saved: 0, kept: 0, fallback: 'manual', message: pulled.reason, view });
-        return;
-      }
-      if (!pulled.ok) {
-        send(res, 200, {
-          ok: false, skipped: false, saved, kept, fallback: 'manual',
-          message: 'Zernio did not answer. The numbers here are the ones you logged.',
-          view,
-        });
-        return;
-      }
-      send(res, 200, { ok: true, skipped: false, saved, kept, fallback: kept ? 'manual' : null, view });
+      const ran = await runSync(H, today);
+      send(res, 200, ran);
       return;
     }
 
@@ -253,7 +438,9 @@ export default async function handler(req, res) {
     if (action === 'snapshot') {
       const { saved, kept } = await saveSnapshot(body, rows, db, H, today);
       rows = await readRows(db, H);
-      send(res, 200, { ok: true, snapshot: saved, kept, view: desk(rows, today, db) });
+      let vault = { data: { instagram: {}, tiktok: null } };
+      try { vault = await readVault(H); } catch (e) {}
+      send(res, 200, { ok: true, snapshot: saved, kept, view: desk(rows, today, db, vault) });
       return;
     }
 
@@ -266,7 +453,9 @@ export default async function handler(req, res) {
         pageWarning = 'The ideas page could not be updated. The board has the idea.';
       }
       rows = await readRows(db, H);
-      send(res, 200, { ok: true, idea: saved, pageWarning, view: desk(rows, today, db) });
+      let vault = { data: { instagram: {}, tiktok: null } };
+      try { vault = await readVault(H); } catch (e) {}
+      send(res, 200, { ok: true, idea: saved, pageWarning, view: desk(rows, today, db, vault) });
       return;
     }
 
@@ -275,7 +464,9 @@ export default async function handler(req, res) {
       row.recordedAt = new Date().toISOString();
       const saved = await insertRow(row, db, H);
       rows = await readRows(db, H);
-      send(res, 200, { ok: true, earning: saved, view: desk(rows, today, db) });
+      let vault = { data: { instagram: {}, tiktok: null } };
+      try { vault = await readVault(H); } catch (e) {}
+      send(res, 200, { ok: true, earning: saved, view: desk(rows, today, db, vault) });
       return;
     }
 
@@ -285,7 +476,9 @@ export default async function handler(req, res) {
       if (current.kind !== 'Idea') { send(res, 400, { ok: false, error: 'Status belongs to an idea' }); return; }
       await notion('/pages/' + nid(current.id), H, { method: 'PATCH', body: { properties: { Status: { select: { name: body.status } } } } });
       rows = await readRows(db, H);
-      send(res, 200, { ok: true, view: desk(rows, today, db) });
+      let vault = { data: { instagram: {}, tiktok: null } };
+      try { vault = await readVault(H); } catch (e) {}
+      send(res, 200, { ok: true, view: desk(rows, today, db, vault) });
       return;
     }
 

@@ -2,8 +2,9 @@
 // Instagram @befalia and @mermaidbefa were confirmed on 8 Nov 2026.
 // TikTok @befalia and YouTube channel UCD8NyW-e1aadBdEulOxC3eA were confirmed
 // on 19 Nov 2026. They are live personal accounts. Business accounts are not
-// in this list. This module never talks to Zernio, Notion, or the network,
-// and it never turns a blank into zero.
+// in this list. This module never talks to Zernio, Notion, YouTube, Instagram,
+// TikTok, or the network, and it never turns a blank into zero.
+// Daily platform numbers are written by api/_social-sync.js.
 //
 // History lives in a Notion database titled "Personal Social Tracker" under
 // the Social Media page. It is not DiveArts public.social_metrics.
@@ -98,7 +99,7 @@ export function databaseSchema() {
     Account: { rich_text: {} },
     When: { date: {} },
     Grain: sel(['Day', 'Month']),
-    Source: sel(['Manual', 'Zernio']),
+    Source: sel(['Manual', 'Zernio', 'YouTube', 'Instagram', 'TikTok']),
     Status: sel(IDEA_STATUS),
     Active: { checkbox: {} },
     Followers: { number: { format: 'number' } },
@@ -183,6 +184,7 @@ function baseRow(kind, platform, when) {
     kind, platform, account: '', when, grain: null, source: 'Manual', active: true, status: null,
     followers: null, reach: null, engagement: null, posts: null, extras: {},
     note: '', hook: '', caption: '', outcome: '', amount: null, currency: null,
+    recent: [],
   };
 }
 
@@ -264,6 +266,7 @@ export function toProperties(row) {
   const body = JSON.stringify({
     note: row.note || '', hook: row.hook || '', caption: row.caption || '',
     outcome: row.outcome || '', extras: row.extras || {}, recordedAt: row.recordedAt || '',
+    recent: Array.isArray(row.recent) ? row.recent.slice(0, 5) : [],
   });
   const props = {
     Name: { title: [{ type: 'text', text: { content: rowTitle(row).slice(0, 200) } }] },
@@ -319,6 +322,7 @@ export function mapPage(pg) {
     caption: typeof body.caption === 'string' ? body.caption : '',
     outcome: typeof body.outcome === 'string' ? body.outcome : '',
     extras,
+    recent: Array.isArray(body.recent) ? body.recent.slice(0, 5) : [],
     recordedAt: (typeof body.recordedAt === 'string' && body.recordedAt) || (pg && pg.created_time) || '',
   };
 }
@@ -326,6 +330,12 @@ export function mapPage(pg) {
 export function sameSlot(a, b) {
   return a.kind === 'Snapshot' && b.kind === 'Snapshot' && a.active !== false && b.active !== false
     && a.account === b.account && a.grain === b.grain && a.when === b.when;
+}
+
+export const AUTO_SOURCES = ['YouTube', 'Instagram', 'TikTok', 'Zernio'];
+
+export function isAutoSource(source) {
+  return AUTO_SOURCES.includes(source);
 }
 
 function byWhen(a, b) {
@@ -406,6 +416,7 @@ export function viewModel(rows, today) {
       ideas: notionUrl(IDEAS_PAGE),
       ideasId: IDEAS_PAGE,
       plan: notionUrl(MONEY_PAGE),
+      social: notionUrl(SOCIAL_PAGE),
       reports: REPORT_PAGES.map((p) => ({ label: p.label, url: notionUrl(p.id) })),
     },
   };
