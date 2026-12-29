@@ -215,7 +215,8 @@
       S.loading = false;
       if (e && e.message === 'key') return;
       S.err = 'Could not load Home.';
-      drawReminder();
+      S.data = S.data || { reminder: { text: 'You are loved. You are worthy. You are amazing.' }, topics: [], picks: [], learned: [], resurface: [], ahead: [], keys: {} };
+      drawAll();
     });
   }
 
