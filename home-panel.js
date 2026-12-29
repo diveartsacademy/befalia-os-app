@@ -91,12 +91,14 @@
     }).catch(function (e) { if (e && e.message === 'key') return; S.msg = 'Not saved.'; drawReminder(); });
   }
 
+  var HOME_NOTION = 'https://app.notion.com/p/445eb411ed7a81b6b04ceb61d1f8336a';
   function card(id, html) {
     var wrap = document.getElementById('command');
     if (!wrap) return null;
     var el = document.getElementById(id);
     if (!el) { el = document.createElement('div'); el.className = 'card'; el.id = id; wrap.appendChild(el); }
-    el.innerHTML = html;
+    el.setAttribute('data-notion', '445eb411ed7a81b6b04ceb61d1f8336a');
+    el.innerHTML = html + '<div class="foot"><a href="' + HOME_NOTION + '" target="_blank" rel="noopener">Open in Notion →</a></div>';
     return el;
   }
 

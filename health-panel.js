@@ -49,7 +49,8 @@
       + '<p>3. Add Find Health Samples for Steps, Resting Heart Rate, Heart Rate Variability, Sleep, and Workouts. Sum or average today.</p>'
       + '<p>4. Add Get Contents of URL: POST https://befalia-os-app.vercel.app/api/notion?home=1 with header x-health-key = your HEALTH_INGEST_KEY and JSON body {action:"health", day, steps, restingHr, hrv, sleepHours, heartRate}.</p>'
       + '<p>5. Optional: Health Auto Export → REST API, same URL and Bearer token, JSON v2.</p>'
-      + '</details></div>';
+      + '</details>'
+      + '<div class="foot"><a href="https://app.notion.com/p/445eb411ed7a81b6b04ceb61d1f8336a" target="_blank" rel="noopener">Open in Notion →</a></div></div>';
 
     html += '<div class="card" data-no-tools><h2><span class="ic">🩺</span>Last 30 days</h2>'
       + '<div class="blurb">Stress from HRV and resting heart rate, plus sleep, movement, and meals. Guidance only.</div>'
@@ -62,7 +63,8 @@
       + (c.phase ? ('<div class="cycle-big"><b>' + esc(String(c.day || '')) + '</b><span>day · ' + esc(c.phase) + '</span></div><div class="blurb">Next period ~ ' + esc(c.next || '') + ' · average ' + esc(String(c.avg || 28)) + ' days</div>')
         : '<div class="note-hint">Log a period start to see phase estimates.</div>')
       + '<div class="cyc-row"><input class="fld" type="date" id="cyc-auto-date"><button class="gold-btn" id="cyc-auto-log">Log start</button></div>'
-      + '<div class="caption">Estimates only — not medical advice.</div></div>';
+      + '<div class="caption">Estimates only — not medical advice.</div>'
+      + '<div class="foot"><a href="https://app.notion.com/p/445eb411ed7a81b6b04ceb61d1f8336a" target="_blank" rel="noopener">Open in Notion →</a></div></div>';
 
     root.innerHTML = html;
     var btn = document.getElementById('cyc-auto-log');
