@@ -19,7 +19,7 @@
   ];
   var S = {
     area: 'dash', data: null, err: '', msg: '', loading: false, saving: false,
-    recipeId: '', servings: 0, view: 'grid', q: '', status: '', cook: null,
+    recipeId: '', servings: 0, view: 'grid', q: '', status: '', cook: null, filling: false,
     shopText: '', compare: null, chef: '', chefOut: null, filter: ''
   };
 
@@ -54,6 +54,10 @@
       '.k-cook h2{font-size:28px;line-height:1.25;font-family:var(--serif)}',
       '.k-cook .k-btn{min-height:52px;font-size:16px}',
       '.k-list .k-card{display:flex;justify-content:space-between;gap:12px;align-items:center}',
+      '.k-photo{display:block;width:100%;height:168px;object-fit:cover;border-radius:14px;margin:0 0 12px;background:linear-gradient(160deg,#3a2a1c,#1a2830)}',
+      '.k-photo-ph{display:flex;align-items:center;justify-content:center;color:#f3e6c4;font-family:var(--serif);font-size:42px}',
+      '.k-list .k-photo{width:88px;height:88px;margin:0;flex:none}',
+      '.k-detail-photo{height:240px}',
       '@media(max-width:720px){.k-grid{grid-template-columns:1fr}.k-nav{top:48px}}'
     ].join('');
     document.head.appendChild(s);
@@ -70,7 +74,7 @@
 
   function load() {
     S.loading = true; draw();
-    return api('GET').then(function (d) { S.data = d; S.err = ''; S.loading = false; draw(); })
+    return api('GET').then(function (d) { S.data = d; S.err = ''; S.loading = false; draw(); fillPhotos(); })
       .catch(function (e) { S.err = e.message; S.loading = false; draw(); });
   }
 
@@ -84,6 +88,7 @@
       if (d.whatsapp) S.shopText = d.whatsapp;
       if (d.html) openHtml(d.html);
       if (d.text) { S.shopText = d.text; copyText(d.text); }
+      if (d.recipes) fillPhotos();
       if (d.recipe && body.action === 'scale') {
         S.data.recipes = (S.data.recipes || []).map(function (r) { return r.id === d.recipe.id ? Object.assign({}, r, d.recipe) : r; });
       }
@@ -141,8 +146,47 @@
   function cardStat(label, value) {
     return '<div class="k-card"><div class="k-muted">' + esc(label) + '</div><div class="k-stat">' + esc(value == null ? '—' : value) + '</div></div>';
   }
+  function https(u) { return /^https:\/\//.test(String(u || '')) ? String(u) : ''; }
+  function recipePhoto(r, extra) {
+    var src = https(r && r.cover);
+    var name = esc((r && r.name) || 'Recipe');
+    if (src) return '<img class="k-photo' + (extra || '') + '" alt="' + name + '" src="' + esc(src) + '">';
+    var letter = String((r && r.name) || 'R').trim().charAt(0).toUpperCase() || 'R';
+    return '<div class="k-photo k-photo-ph' + (extra || '') + '" aria-hidden="true">' + esc(letter) + '</div>';
+  }
   function recipeMini(r) {
-    return '<p><b>' + esc(r.name) + '</b></p><p class="k-muted">' + esc(r.status) + ' · ' + esc(r.cuisine || '') + '</p><button class="k-btn" data-act="open" data-id="' + esc(r.id) + '">Open recipe</button>';
+    return recipePhoto(r) + '<p><b>' + esc(r.name) + '</b></p><p class="k-muted">' + esc(r.status) + ' · ' + esc(r.cuisine || '') + '</p><button class="k-btn" data-act="open" data-id="' + esc(r.id) + '">Open recipe</button>';
+  }
+  function fillPhotos() {
+    if (S.filling || !S.data || S.data.needsSetup) return;
+    if (S.data.images === false) return;
+    var missing = recipes().filter(function (r) { return r.status !== 'Archived' && !https(r.cover); });
+    if (!missing.length) return;
+    S.filling = true;
+    api('POST', { kitchen: true, action: 'ensurePhotos' }).then(function (d) {
+      S.filling = false;
+      if (d.recipes) S.data = d;
+      draw();
+      if ((d.photosLeft || 0) > 0 && d.images !== false) fillPhotos();
+    }).catch(function () { S.filling = false; });
+  }
+  function resizePhoto(file) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      var url = URL.createObjectURL(file);
+      img.onload = function () {
+        var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+        var scale = Math.max(w, h) > 1400 ? 1400 / Math.max(w, h) : 1;
+        var cv = document.createElement('canvas');
+        cv.width = Math.max(1, Math.round(w * scale));
+        cv.height = Math.max(1, Math.round(h * scale));
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        URL.revokeObjectURL(url);
+        try { resolve(cv.toDataURL('image/jpeg', 0.84)); } catch (e) { reject(e); }
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('img')); };
+      img.src = url;
+    });
   }
 
   function daily() {
@@ -172,8 +216,8 @@
       '</select><button class="k-btn" data-act="view" data-id="grid">Grid</button><button class="k-btn" data-act="view" data-id="list">List</button><button class="k-btn gold" data-act="new">Add recipe</button></div>' +
       (masterOnly ? '<div class="k-row"><button class="k-btn gold" data-act="exportbook">Export master cookbook</button></div>' : '') +
       '<div class="' + (S.view === 'list' ? 'k-list' : 'k-grid') + '">' + (list.length ? list.map(function (r) {
-        return '<div class="k-card"><h3>' + esc(r.name) + '</h3><p class="k-muted">' + esc(r.status) + ' · ' + esc(r.mealType || '') + (r.proposed ? ' · proposed / untested' : '') + '</p>' + badges(r.badges) +
-          '<div class="k-row"><button class="k-btn" data-act="open" data-id="' + esc(r.id) + '">Open</button><button class="k-btn" data-act="cook" data-id="' + esc(r.id) + '">Cook</button></div></div>';
+        return '<div class="k-card">' + recipePhoto(r) + '<div><h3>' + esc(r.name) + '</h3><p class="k-muted">' + esc(r.status) + ' · ' + esc(r.mealType || '') + (r.proposed ? ' · proposed / untested' : '') + '</p>' + badges(r.badges) +
+          '<div class="k-row"><button class="k-btn" data-act="open" data-id="' + esc(r.id) + '">Open</button><button class="k-btn" data-act="cook" data-id="' + esc(r.id) + '">Cook</button></div></div></div>';
       }).join('') : '<div class="k-card"><p class="k-muted">No recipes in this view yet.</p></div>') + '</div>';
   }
 
@@ -188,7 +232,8 @@
     var steps = (r.steps || []).map(function (s) { return '<li>' + esc(s.text) + '</li>'; }).join('');
     var n = r.nutrition || {};
     var per = n.perServing || {};
-    return '<button class="k-btn" data-act="back">Back</button><div class="k-card"><h3>' + esc(r.name) + '</h3><p class="k-muted">' + esc(r.description || '') + '</p>' +
+    return '<button class="k-btn" data-act="back">Back</button><div class="k-card">' + recipePhoto(r, ' k-detail-photo') + '<h3>' + esc(r.name) + '</h3><p class="k-muted">' + esc(r.description || '') + '</p>' +
+      '<div class="k-row"><button class="k-btn" data-act="regenphoto">New photo</button><label class="k-btn" for="k-photo-file">Upload photo</label><input id="k-photo-file" type="file" accept="image/*" style="display:none"></div>' +
       '<p class="k-muted">' + esc(r.status) + (r.altName ? ' · ' + esc(r.altName) : '') + (r.proposed ? ' · AI-proposed and untested' : '') + '</p>' +
       ((r.pendingVerification || []).length ? '<p class="k-muted">Pending verification: ' + esc(r.pendingVerification.join(', ')) + '</p>' : '') +
       badges(r.badges) +
@@ -263,7 +308,7 @@
     var recs = recipes().filter(function (r) { return r.audience === 'Kai'; });
     return '<div class="k-card"><h3>Kai’s profile</h3><p class="k-muted">Leave unknown fields empty. Historical age and weight are not assumed. Portions stay pending without current weight, life stage and a veterinarian calorie target.</p>' +
       '<input class="k-field" data-field="kweight" placeholder="Current weight kg" value="' + esc(k.weightKg || '') + '"><input class="k-field" data-field="kstage" placeholder="Life stage" value="' + esc(k.lifeStage || '') + '"><input class="k-field" data-field="kvet" placeholder="Vet daily calorie target" value="' + esc(k.vetCalorieTarget || '') + '"><button class="k-btn gold" data-act="savekai">Save profile</button></div>' +
-      recs.map(function (r) { return '<div class="k-card"><h3>' + esc(r.name) + '</h3><p class="k-muted">' + esc(r.kaiCategory || '') + '</p>' + badges((r.kai && r.kai.flags) || []) + '<p class="k-muted">Portions pending profile information.</p></div>'; }).join('') +
+      recs.map(function (r) { return '<div class="k-card">' + recipePhoto(r) + '<h3>' + esc(r.name) + '</h3><p class="k-muted">' + esc(r.kaiCategory || '') + '</p>' + badges((r.kai && r.kai.flags) || []) + '<p class="k-muted">Portions pending profile information.</p><button class="k-btn" data-act="open" data-id="' + esc(r.id) + '">Open</button></div>'; }).join('') +
       '<div class="k-card"><h3>Kai log</h3><textarea class="k-field" data-field="klog" placeholder="Treats given, appetite, stool, reactions"></textarea><button class="k-btn" data-act="savekailog">Save Kai log</button></div>' +
       '<p class="k-muted">If Kai may have eaten something toxic, contact a veterinarian. This screen will not give a home remedy.</p>';
   }
@@ -408,6 +453,7 @@
     else if (actName === 'saveprefs') act({ action: 'prefs', prefs: { defaultServings: Number(val('servingsPref') || 2), dislike: val('dislike').split(',').map(function (x) { return x.trim(); }).filter(Boolean), equipment: val('equip').split(',').map(function (x) { return x.trim(); }).filter(Boolean) } });
     else if (actName === 'chef') { S.chef = val('chef'); api('POST', { kitchen: true, action: 'chef', text: S.chef }).then(function (d) { S.chefOut = d; draw(); }); }
     else if (actName === 'confirmnl') act({ action: 'confirm', text: S.chef || val('pbuy'), parsed: S.chefOut && S.chefOut.parsed });
+    else if (actName === 'regenphoto') act({ action: 'regenPhoto', id: S.recipeId });
     else if (actName === 'badge') { S.msg = b.getAttribute('data-why'); draw(); }
     else if (actName === 'check') act({ action: 'shopcheck', name: b.getAttribute('data-name'), checked: b.checked });
   }
@@ -418,6 +464,14 @@
     if (el.getAttribute('data-field') === 'q') { S.q = el.value; draw(); }
     if (el.getAttribute('data-field') === 'status') { S.status = el.value; draw(); }
     if (el.getAttribute('data-field') === 'chef') S.chef = el.value;
+    if (el.id === 'k-photo-file') {
+      var file = el.files && el.files[0];
+      el.value = '';
+      if (!file || !S.recipeId) return;
+      resizePhoto(file).then(function (photo) {
+        return act({ action: 'uploadPhoto', id: S.recipeId, photo: photo });
+      }).catch(function () { S.msg = 'Could not read that photo.'; draw(); });
+    }
   }
 
   function bind(root) {

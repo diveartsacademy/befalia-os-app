@@ -242,9 +242,25 @@ await t('16 planned experiments are not completed cooking attempts', async () =>
   assert.equal(stats.uniqueCooked, 0);
 });
 
+await t('recipe photo prompts match the dish and missing covers are detected', async () => {
+  const photo = await import('../api/_kitchen-photo.js');
+  const recipe = kitchen.seedHumanRecipes()[0];
+  const prompt = photo.photoPrompt(recipe);
+  assert.match(prompt, /Tahu Pakcoy/);
+  assert.match(prompt, /tofu/);
+  assert.match(prompt, /No text/);
+  assert.equal(photo.needsPhoto({ name: 'Soup', cover: '' }), true);
+  assert.equal(photo.needsPhoto({ name: 'Soup', cover: 'https://cdn.example/soup.jpg' }), false);
+  assert.equal(photo.needsPhoto({ name: 'Soup', cover: '', status: 'Archived' }), false);
+});
+
 await t('17 kitchen panel exposes the main areas and cooking controls', async () => {
   const fs = await import('node:fs');
   const src = fs.readFileSync(new URL('../kitchen-panel.js', import.meta.url), 'utf8');
+  assert.match(src, /ensurePhotos/);
+  assert.match(src, /regenPhoto/);
+  assert.match(src, /uploadPhoto/);
+  assert.match(src, /k-photo/);
   ['Dashboard', 'Daily', 'Library', 'Master', 'Experiments', 'Planner', 'Shopping', 'Pantry', 'Nutrition', 'Kai', 'History', 'Settings'].forEach((label) => {
     assert.match(src, new RegExp(label));
   });

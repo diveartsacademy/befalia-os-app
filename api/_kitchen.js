@@ -319,6 +319,7 @@ export function databaseSchema() {
     When: { date: {} },
     Updated: { date: {} },
     Archived: { checkbox: {} },
+    Photo: { files: {} },
   };
 }
 
@@ -400,6 +401,15 @@ export function mapPage(pg) {
     audience: (p.Audience && p.Audience.select && p.Audience.select.name) || 'Human',
     archived: !!(p.Archived && p.Archived.checkbox),
     url: notionUrl(pg.id),
+    photo: (() => {
+      const files = (p.Photo && p.Photo.files) || [];
+      const f = files[0];
+      if (!f) return '';
+      const href = (f.type === 'file' && f.file && f.file.url)
+        || (f.type === 'external' && f.external && f.external.url)
+        || '';
+      return /^https:\/\//.test(href) ? href : '';
+    })(),
   };
 }
 
