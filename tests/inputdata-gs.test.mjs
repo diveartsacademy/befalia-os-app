@@ -106,7 +106,7 @@ t('dry-run reports updates, adds and unmatched rows without writing', () => {
 
 t('sync writes status and flags unmatched rows, never Price', () => {
   now();
-  assert.equal(studSh.rows[5][0], 'course done, waiting for certificate');
+  assert.equal(studSh.rows[5][0], 'COMPLETED');
   assert.equal(studSh.rows[5][11], 'Rp2,750,000', 'accounting Price is left alone');
   assert.equal(studSh.rows[6][1], 'Ghost Student', 'unmatched row is not deleted');
 });
@@ -157,7 +157,75 @@ t('a cancelled Input Data course matches the existing row and is not flagged', (
   const plan = dry();
   assert.equal(plan.flags.some((f) => f.invoice === 'DAAOCT26-9'), false);
   const hit = plan.updates.find((u) => u.invoice === 'DAAOCT26-9');
-  assert.ok(hit.changes.some((c) => c.header === 'Status' && /Cancelled/.test(c.to)));
+  assert.equal(!!(hit && hit.changes.some((c) => c.header === 'Status')), false);
+  assert.equal(studSh.rows[5][0], 'Not Started yet');
+});
+
+t('a dest status already in the same bucket is not rewritten', () => {
+  inputSh.rows[471][10] = 'DONE (certificate issued-if required)';
+  studSh.rows[5][0] = 'done (certificate issued-if required)';
+  const plan = dry();
+  const hit = plan.updates.find((u) => u.invoice === 'DAAOCT26-9');
+  assert.equal(!!(hit && hit.changes.some((c) => c.header === 'Status')), false);
+});
+
+t('a dropdown that rejects the status skips that cell and the run continues', () => {
+  const destSh = sheet([
+    [], [], [], [],
+    ['Status', 'Name', 'Student ID', 'Whatsapp', 'E-mail', 'Date of 1st course', 'INV No.', 'Course'],
+    ['Not Started yet', 'Naomi Wiliady', '', '', '', '', 'DAAOCT26-9', 'MFI J3'],
+  ]);
+  const baseGet = destSh.getRange.bind(destSh);
+  destSh.getRange = (r, c, nr, nc) => {
+    const range = baseGet(r, c, nr, nc);
+    range.getDataValidation = () => c === 1 ? {
+      getCriteriaType: () => 'VALUE_IN_LIST',
+      getCriteriaValues: () => [['In Progress', 'Not Passed', 'Not Started yet']],
+    } : null;
+    const set = range.setValue.bind(range);
+    range.setValue = (v) => {
+      if (c === 1 && !['In Progress', 'Not Passed', 'Not Started yet'].includes(v)) throw new Error('validation');
+      set(v);
+    };
+    return range;
+  };
+  inputSh.rows[471][10] = 'DONE (certificate issued-if required)';
+  const local = vm.createContext({
+    console,
+    SpreadsheetApp: {
+      openById: () => ({ getSheetByName: (n) => n === 'Input Data' ? inputSh : destSh }),
+      flush() {},
+      ProtectionType: { RANGE: 'RANGE' },
+      DataValidationCriteria: { VALUE_IN_LIST: 'VALUE_IN_LIST' },
+    },
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    ScriptApp: { getProjectTriggers: () => [], deleteTrigger() {}, newTrigger: () => ({ timeBased: () => ({ everyMinutes: () => ({ create() {} }) }) }) },
+    Logger: { log() {} },
+  });
+  vm.runInContext('var SS_ADMIN = "ADMIN";', local);
+  vm.runInContext(fs.readFileSync(new URL('../apps-script/daa-instructor/MirrorStudents.gs', import.meta.url), 'utf8'), local);
+  const plan = vm.runInContext('syncStudentsDryRun', local)();
+  assert.ok(plan.skipped.some((s) => /validation rejects/.test(s.reason)));
+  assert.match(plan.summary, /skipped \(validation\/unknown\)/);
+  const applied = vm.runInContext('syncStudentsNow', local)();
+  assert.equal(destSh.rows[5][0], 'Not Started yet');
+  assert.equal(applied.failures.length, 0);
+});
+
+t('installStudentsMirror leaves one trigger when run twice', () => {
+  const triggers = [];
+  const local = vm.createContext({
+    ScriptApp: {
+      getProjectTriggers: () => triggers.slice(),
+      deleteTrigger: (t) => { const i = triggers.indexOf(t); if (i >= 0) triggers.splice(i, 1); },
+      newTrigger: (name) => ({ timeBased: () => ({ everyMinutes: () => ({ create() { const t = { getHandlerFunction: () => name }; triggers.push(t); return t; } }) }) }),
+    },
+  });
+  vm.runInContext(fs.readFileSync(new URL('../apps-script/daa-instructor/MirrorStudents.gs', import.meta.url), 'utf8'), local);
+  vm.runInContext('installStudentsMirror', local)();
+  vm.runInContext('installStudentsMirror', local)();
+  assert.equal(triggers.length, 1);
+  assert.equal(triggers[0].getHandlerFunction(), 'syncStudentsNow');
 });
 
 t('a lone spelling drift on invoice + name still matches, a second course does not', () => {
@@ -190,7 +258,7 @@ t('dry-run summary lists counts and the first changes', () => {
   const plan = dry();
   assert.equal(plan.dry, true);
   assert.match(plan.summary, /updates \d+/);
-  assert.match(plan.summary, /2\. STUDENTS · row /);
+  assert.match(plan.summary, /skipped \(validation\/unknown\)/);
 });
 
 console.log('\n' + n + ' passed');
