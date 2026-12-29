@@ -17,7 +17,7 @@ Starter human recipes are saved as **To Try**. Kai treat ideas are saved for scr
 ## Safe setup (do this after reviewing the PR)
 
 1. Keep the Health page shared with the Befalia OS Notion integration. It already is if Health notes load.
-2. Existing `OS_KEY` and `NOTION_TOKEN` still open Kitchen. Recipe photos use Pollinations and need no image API key. Optional: `KITCHEN_IMAGE_DAILY_CAP` (default 30) limits new photos per WITA day. Cards show a letter placeholder while a photo is loading or if generation fails, then retry on a later load.
+2. Existing `OS_KEY` and `NOTION_TOKEN` still open Kitchen. Recipe photos use Pollinations and need no image API key. Optional: `KITCHEN_IMAGE_DAILY_CAP` (default 30) limits new cached photos per WITA day. If no Notion photo is stored yet, cards show the stable Pollinations image URL in the browser. The letter placeholder stays only while that image is loading or if it fails, then a later load retries.
 3. Optional: `KITCHEN_DB_ID` if you create the database by hand.
 4. Optional: `ANTHROPIC_API_KEY` for Ask My Chef. If it is unset, local English and Bahasa parsing still works and nothing is invented.
 5. Optional: `KITCHEN_DAILY_CAP` (default 20) limits Ask My Chef calls per WITA day.

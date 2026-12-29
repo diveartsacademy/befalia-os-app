@@ -284,6 +284,8 @@ await t('recipe photo prompts match the dish and missing covers are detected', a
   assert.equal(photo.needsPhoto({ name: 'Soup', cover: '' }), true);
   assert.equal(photo.needsPhoto({ name: 'Soup', cover: 'https://cdn.example/soup.jpg' }), false);
   assert.equal(photo.needsPhoto({ name: 'Soup', cover: '', status: 'Archived' }), false);
+  assert.match(photo.displayPhoto(recipe), /^https:\/\/image\.pollinations\.ai\/prompt\//);
+  assert.equal(photo.displayPhoto({ name: 'Soup', cover: 'https://cdn.example/soup.jpg' }), 'https://cdn.example/soup.jpg');
   const url = photo.pollinationsUrl(recipe);
   assert.match(url, /^https:\/\/image\.pollinations\.ai\/prompt\//);
   assert.match(url, /width=768/);
@@ -301,6 +303,8 @@ await t('missing recipe photos generate through Pollinations without an OpenAI k
   const before = await run('GET');
   assert.equal(before.j.images, true);
   assert.ok(before.j.recipes.every((r) => !r.cover));
+  assert.ok(before.j.recipes.every((r) => /^https:\/\/image\.pollinations\.ai\/prompt\//.test(r.photoUrl || '')));
+  assert.ok(before.j.reco && before.j.reco.featured && /^https:\/\/image\.pollinations\.ai\/prompt\//.test(before.j.reco.featured.photoUrl || ''));
   const filled = await run('POST', { kitchen: true, action: 'ensurePhotos' });
   assert.equal(filled.s, 200, JSON.stringify(filled.j));
   assert.equal(filled.j.photoFilled, true);
@@ -324,6 +328,7 @@ await t('failed photo generation keeps the placeholder and does not spend the da
   assert.equal(filled.s, 200, JSON.stringify(filled.j));
   assert.equal(filled.j.photoFilled, false);
   assert.ok(filled.j.recipes.every((r) => !r.cover));
+  assert.ok(filled.j.recipes.every((r) => /^https:\/\/image\.pollinations\.ai\/prompt\//.test(r.photoUrl || '')));
   pollFail = false;
   process.env.KITCHEN_IMAGE_DAILY_CAP = '1';
   const first = await run('POST', { kitchen: true, action: 'ensurePhotos' });
@@ -343,6 +348,10 @@ await t('17 kitchen panel exposes the main areas and cooking controls', async ()
   assert.match(src, /k-photo/);
   assert.match(src, /onerror/);
   assert.match(src, /k-photo-ph/);
+  assert.match(src, /photoUrl/);
+  assert.match(src, /data-poll/);
+  assert.match(src, /liveRecipe/);
+  assert.match(src, /armPhotos/);
   ['Dashboard', 'Daily', 'Library', 'Master', 'Experiments', 'Planner', 'Shopping', 'Pantry', 'Nutrition', 'Kai', 'History', 'Settings'].forEach((label) => {
     assert.match(src, new RegExp(label));
   });

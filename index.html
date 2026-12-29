@@ -552,7 +552,7 @@ if(!osKeyGet()){setTimeout(function(){osKeyPrompt();},0);}
 /* ---- Phone bridge: only activates when the Cowork bridge is absent (i.e. on the hosted phone app). Desktop is untouched. ---- */
 if(!window.cowork){window.cowork={
   callMcpTool:async function(name,args){const r=await fetch('/api/notion',{method:'POST',headers:osHeaders(),body:JSON.stringify({name:name,args:args})});if(r.status===401){osUnauthorised();throw new Error('OS key refused');}let j={};try{j=await r.json();}catch(e){j={};}if(!r.ok||j.error){throw new Error(j.error||('save failed (HTTP '+r.status+')'));}return {structuredContent:j};},
-  askClaude:async function(prompt){try{const r=await fetch('https://hook.eu1.make.com/3ga58ebevmcuol8c2jjnahrixxeclp1c',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sys:"You are Befalia's precise assistant. Follow the instruction in the message exactly. If it asks for JSON, output only valid JSON and nothing else.",msg:String(prompt||'')})});return r.ok?(await r.text()):'';}catch(e){return '';}}
+  askClaude:async function(prompt){try{const r=await fetch('/api/notion',{method:'POST',headers:osHeaders(),body:JSON.stringify({action:'askClaude',prompt:String(prompt||'')})});if(r.status===401){osUnauthorised();return '';}const j=await r.json().catch(function(){return {};});return (j&&j.text)||'';}catch(e){return '';}}
 };window.__PHONE__=true;if('serviceWorker' in navigator){try{navigator.serviceWorker.register('sw.js').catch(function(){});}catch(e){}}}
 if(typeof window.sendPrompt!=='function'){window.sendPrompt=function(){};}
 const TOOL = "mcp__9ede63d4-9096-4f66-843e-00ab8101a9c1__notion-fetch";

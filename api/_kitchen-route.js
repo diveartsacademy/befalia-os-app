@@ -23,7 +23,7 @@ import {
   humanNutritionTotal, kaiNutritionTotal, lighterVersion, emptyKaiProfile, counts,
   STATUSES,
 } from './_kitchen.js';
-import { needsPhoto, photoSeed, pollinationsUrl } from './_kitchen-photo.js';
+import { needsPhoto, photoSeed, pollinationsUrl, displayPhoto } from './_kitchen-photo.js';
 import { decodeJpeg } from './_food.js';
 
 const NOTION = 'https://api.notion.com/v1';
@@ -251,9 +251,31 @@ function findRow(rows, kind, id) {
   return (rows || []).find((r) => r.kind === kind && (r.recipeId === id || (r.title && r.title === id)));
 }
 
+function logPhoto(reason, recipe) {
+  console.log('kitchen-photo', String(reason || 'unknown'), recipe && recipe.id ? String(recipe.id) : '');
+}
+
+function withPhoto(recipe) {
+  if (!recipe) return recipe;
+  return Object.assign({}, recipe, { photoUrl: displayPhoto(recipe) });
+}
+
+function liveReco(reco, recipes) {
+  const byId = {};
+  (recipes || []).forEach((r) => { if (r && r.id) byId[r.id] = r; });
+  const slot = (item) => (item && item.id && byId[item.id]) ? byId[item.id] : withPhoto(item);
+  const next = Object.assign({}, reco || {});
+  ['featured', 'breakfast', 'lunch', 'dinner', 'snack', 'dessert', 'drink', 'kai'].forEach((key) => {
+    if (next[key]) next[key] = slot(next[key]);
+  });
+  return next;
+}
+
 function deskPayload(state, db, extra) {
   const today = witaDate();
-  const reco = (state.recos || []).find((r) => r.day === today) || dailyRecommendations(state, today, state.prefs);
+  const recipes = (state.recipes || []).map(withPhoto);
+  const reco = liveReco((state.recos || []).find((r) => r.day === today) || dailyRecommendations(state, today, state.prefs), recipes);
+  if (extra && extra.recipe) extra = Object.assign({}, extra, { recipe: withPhoto(extra.recipe) });
   return Object.assign({
     ok: true,
     ai: aiOn(),
@@ -261,7 +283,7 @@ function deskPayload(state, db, extra) {
     needsSetup: !db,
     today,
     prefs: state.prefs,
-    recipes: state.recipes,
+    recipes,
     versions: state.versions,
     logs: state.logs,
     plans: state.plans,
@@ -393,7 +415,7 @@ async function generatePollinationsJpeg(recipe) {
   } catch (e) {
     return { ok: false, reason: 'generate-failed' };
   }
-  if (r.status === 402) {
+  if (r.status === 402 || r.headers.get('retry-after')) {
     const wait = parseInt(r.headers.get('retry-after') || '45', 10);
     return { ok: false, reason: 'rate-limited', retryAfter: Number.isFinite(wait) ? Math.max(1, wait) : 45 };
   }
@@ -483,16 +505,21 @@ async function fillOnePhoto(db, H, recipe, force) {
   if (!force && !needsPhoto(recipe) && recipe.cover) return { recipe, skipped: true };
   const today = witaDate();
   const meter = await peekImageMeter(db, H, today);
-  if (meter.capped) return { recipe, skipped: true, reason: 'capped' };
+  if (meter.capped) {
+    logPhoto('capped', recipe);
+    return { recipe, skipped: true, reason: 'capped' };
+  }
   const target = force
     ? Object.assign({}, recipe, { photoRev: (Number(recipe.photoRev) || 0) + 1 })
     : recipe;
   const generated = await generateJpeg(target);
   if (!generated || !generated.ok) {
+    const reason = (generated && generated.reason) || 'generate-failed';
+    logPhoto(reason, recipe);
     return {
       recipe,
       skipped: true,
-      reason: (generated && generated.reason) || 'generate-failed',
+      reason,
       retryAfter: generated && generated.retryAfter,
     };
   }
@@ -511,9 +538,11 @@ async function fillOnePhoto(db, H, recipe, force) {
           photoSeed: photoSeed(target),
         });
       } catch (e2) {
+        logPhoto('store-failed', recipe);
         return { recipe, skipped: true, reason: 'store-failed' };
       }
     } else {
+      logPhoto('store-failed', recipe);
       return { recipe, skipped: true, reason: 'store-failed' };
     }
   }
@@ -567,7 +596,7 @@ export default async function handler(req, res) {
       if (q.id) {
         const recipe = state.recipes.find((r) => r.id === q.id);
         if (!recipe) { send(res, 404, { ok: false, error: 'That recipe is not here' }); return; }
-        send(res, 200, { ok: true, recipe, versions: state.versions.filter((v) => v.recipeId === recipe.id) });
+        send(res, 200, { ok: true, recipe: withPhoto(recipe), versions: state.versions.filter((v) => v.recipeId === recipe.id) });
         return;
       }
       send(res, 200, deskPayload(state, db));
@@ -641,7 +670,10 @@ export default async function handler(req, res) {
             reason = result.reason || '';
             if (result.retryAfter) retryAfter = result.retryAfter;
           }
-        } catch (e) { reason = 'generate-failed'; }
+        } catch (e) {
+          reason = 'generate-failed';
+          logPhoto(reason, recipe);
+        }
       }
       loaded = await loadState(db, H);
       send(res, 200, deskPayload(loaded.state, db, {

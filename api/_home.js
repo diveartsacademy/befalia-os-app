@@ -195,6 +195,32 @@ export function pickReminder(items, today) {
   return ranked[0];
 }
 
+export function decodeHtml(raw) {
+  let s = String(raw == null ? '' : raw);
+  for (let i = 0; i < 3; i++) {
+    const next = s
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&quot;/gi, '"')
+      .replace(/&apos;/gi, "'")
+      .replace(/&#0*39;/g, "'")
+      .replace(/&#x0*27;/gi, "'")
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&#(\d+);/g, (_, n) => {
+        const code = Number(n);
+        return code > 0 && code < 65536 ? String.fromCharCode(code) : _;
+      })
+      .replace(/&#x([0-9a-f]+);/gi, (_, n) => {
+        const code = parseInt(n, 16);
+        return code > 0 && code < 65536 ? String.fromCharCode(code) : _;
+      })
+      .replace(/&amp;/gi, '&');
+    if (next === s) break;
+    s = next;
+  }
+  return s;
+}
+
 export function parseMediaUrl(raw) {
   const s = String(raw || '').trim();
   const urlMatch = s.match(/https?:\/\/[^\s)\]>]+/i);
@@ -241,9 +267,9 @@ export function pickFive(candidates, seenUrls) {
     if (seen.has(key)) continue;
     seen.add(key);
     out.push({
-      title: String(c.title || 'Untitled').slice(0, 180),
+      title: decodeHtml(c.title || 'Untitled').slice(0, 180),
       url: c.url,
-      why: String(c.why || '').slice(0, 220),
+      why: decodeHtml(c.why || '').slice(0, 220),
       source: c.source || parseMediaUrl(c.url).source || '',
       topic: String(c.topic || '').slice(0, 60),
     });

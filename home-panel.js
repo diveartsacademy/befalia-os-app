@@ -4,7 +4,16 @@
   var S = { data: null, err: '', loading: false, msg: '', photo: '' };
 
   function headers() { return (typeof osHeaders === 'function') ? osHeaders() : { 'Content-Type': 'application/json' }; }
-  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function decodeHtml(s) {
+    var t = String(s == null ? '' : s);
+    for (var i = 0; i < 3; i++) {
+      var next = t.replace(/&nbsp;/gi, ' ').replace(/&quot;/gi, '"').replace(/&apos;/gi, "'").replace(/&#0*39;/g, "'").replace(/&#x0*27;/gi, "'").replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&#(\d+);/g, function (_, n) { var c = Number(n); return c > 0 && c < 65536 ? String.fromCharCode(c) : _; }).replace(/&#x([0-9a-f]+);/gi, function (_, n) { var c = parseInt(n, 16); return c > 0 && c < 65536 ? String.fromCharCode(c) : _; }).replace(/&amp;/gi, '&');
+      if (next === t) break;
+      t = next;
+    }
+    return t;
+  }
+  function esc(s) { return decodeHtml(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function toast(msg, ok) { try { if (typeof showToast === 'function') showToast(msg, ok); } catch (e) {} }
   function href(u) { return /^https?:\/\//.test(String(u || '')) ? String(u) : ''; }
 
