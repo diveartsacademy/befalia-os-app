@@ -111,4 +111,86 @@ t('sync writes status and flags unmatched rows, never Price', () => {
   assert.equal(studSh.rows[6][1], 'Ghost Student', 'unmatched row is not deleted');
 });
 
+t('blank Input Data status does not erase an existing 2. STUDENTS status', () => {
+  inputSh.rows[471][10] = '';
+  studSh.rows[5][0] = 'Not Started yet';
+  const plan = dry();
+  const hit = plan.updates.find((u) => u.invoice === 'DAAOCT26-9');
+  assert.equal(!!(hit && hit.changes.some((c) => c.header === 'Status')), false);
+  assert.equal(studSh.rows[5][0], 'Not Started yet');
+});
+
+t('a second course on the same invoice is appended and does not overwrite the first course', () => {
+  const ez = [];
+  while (ez.length < 463) ez.push([]);
+  ez[0] = input[0]; ez[1] = input[1]; ez[2] = input[2]; ez[3] = input[3]; ez[4] = input[4];
+  ez[462] = ['PAID', 'DAASEP26-9', '', 'Ezrah Cohen', '', '', '', '', '', 'Class & Course', '', 'Befalia', 'PADI Mermaid', '', '', '', '', '', 'Class & Course', '', 'Befalia', 'PADI Advanced Mermaid 1D'];
+  const ezSh = sheet(ez);
+  const dest = [
+    [], [], [], [],
+    ['Status', 'Name', 'Student ID', 'Whatsapp', 'E-mail', 'Date of 1st course', 'INV No.', 'Course'],
+    ['done (certificate issued-if required)', 'Ezrah Cohen', '', '', '', '', 'DAASEP26-9', 'PADI Mermaid'],
+  ];
+  const destSh = sheet(dest);
+  const local = vm.createContext({
+    console,
+    SpreadsheetApp: {
+      openById: (id) => ({ getSheetByName: (n) => n === 'Input Data' ? ezSh : destSh }),
+      flush() {},
+      ProtectionType: { RANGE: 'RANGE' },
+    },
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    ScriptApp: { getProjectTriggers: () => [], deleteTrigger() {}, newTrigger: () => ({ timeBased: () => ({ everyMinutes: () => ({ create() {} }) }) }) },
+    Logger: { log() {} },
+  });
+  vm.runInContext('var WRITES_ = {}; var SS_ADMIN = "ADMIN";', local);
+  vm.runInContext(fs.readFileSync(new URL('../apps-script/daa-instructor/MirrorStudents.gs', import.meta.url), 'utf8'), local);
+  const plan = vm.runInContext('syncStudentsDryRun', local)();
+  assert.equal(plan.adds.length, 1);
+  assert.equal(plan.adds[0].course, 'PADI Advanced Mermaid 1D');
+  assert.equal(destSh.rows[5][7], 'PADI Mermaid');
+});
+
+t('a cancelled Input Data course matches the existing row and is not flagged', () => {
+  inputSh.rows[471][10] = 'Cancelled - Follow-up lead';
+  studSh.rows[5][0] = 'Not Started yet';
+  const plan = dry();
+  assert.equal(plan.flags.some((f) => f.invoice === 'DAAOCT26-9'), false);
+  const hit = plan.updates.find((u) => u.invoice === 'DAAOCT26-9');
+  assert.ok(hit.changes.some((c) => c.header === 'Status' && /Cancelled/.test(c.to)));
+});
+
+t('a lone spelling drift on invoice + name still matches, a second course does not', () => {
+  const ez = [];
+  while (ez.length < 463) ez.push([]);
+  ez[4] = input[4];
+  ez[462] = ['PAID', 'DAASEP26-9', '', 'Ezrah Cohen', '', '', '', '', '', 'Class & Course', 'DONE', 'Befalia', 'Mermaid Course - Adult - Advanced Open Water - PADI Advanced Mermaid 1D'];
+  const ezSh = sheet(ez);
+  const destSh = sheet([
+    [], [], [], [],
+    ['Status', 'Name', 'Student ID', 'Whatsapp', 'E-mail', 'Date of 1st course', 'INV No.', 'Course'],
+    ['COMPLETED', 'Ezrah Cohen', '', '', '', '', 'DAASEP26-9', 'Mermaid Course - Adult - Avanced Open Water - PADI Advanced Mermaid 1D'],
+  ]);
+  const local = vm.createContext({
+    console,
+    SpreadsheetApp: { openById: () => ({ getSheetByName: (n) => n === 'Input Data' ? ezSh : destSh }), flush() {}, ProtectionType: { RANGE: 'RANGE' } },
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    ScriptApp: { getProjectTriggers: () => [], deleteTrigger() {}, newTrigger: () => ({ timeBased: () => ({ everyMinutes: () => ({ create() {} }) }) }) },
+    Logger: { log() {} },
+  });
+  vm.runInContext('var SS_ADMIN = "ADMIN";', local);
+  vm.runInContext(fs.readFileSync(new URL('../apps-script/daa-instructor/MirrorStudents.gs', import.meta.url), 'utf8'), local);
+  const plan = vm.runInContext('syncStudentsDryRun', local)();
+  assert.equal(plan.adds.length, 0);
+  assert.equal(plan.flags.length, 0);
+  assert.equal(destSh.rows[5][7], 'Mermaid Course - Adult - Avanced Open Water - PADI Advanced Mermaid 1D');
+});
+
+t('dry-run summary lists counts and the first changes', () => {
+  const plan = dry();
+  assert.equal(plan.dry, true);
+  assert.match(plan.summary, /updates \d+/);
+  assert.match(plan.summary, /2\. STUDENTS · row /);
+});
+
 console.log('\n' + n + ' passed');

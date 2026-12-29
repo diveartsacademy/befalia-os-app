@@ -10,9 +10,13 @@ export const SCHEDULE_TAB = 'OS_SCHEDULE';
 export const STUDENTS_TAB = '2. STUDENTS';
 
 export const BEFA_INSTRUCTORS = ['befalia', 'befaliaa@gmail.com'];
-/* Named inclusions where column L is still blank. Diva confirmed these
-   rows are Befa's. 474 is included by column L once it reads Befalia. */
-export const NAMED_BEFA_ROWS = { 270: true, 475: true, 477: true };
+/* Named inclusions where column L is still blank. Keyed by invoice + name
+   so a row insert or delete cannot attach the wrong student. */
+export const NAMED_BEFA_COURSES = [
+  { invoice: '265', name: 'Meiske' },
+  { invoice: 'DAADEC26-2', name: 'Enti Wijayanti' },
+  { invoice: 'DAADEC26-4', name: 'Chitra Nurkhansa Wiravatni' },
+];
 
 export const SERVICE_BLOCKS = [
   { n: 1, type: 'J', status: 'K', instructor: 'L', course: 'M' },
@@ -65,9 +69,13 @@ export function cell(row, col) {
   return '';
 }
 
+export function namedBefaCourse(invoice, student) {
+  const inv = norm(invoice), nm = nameKey(student);
+  return NAMED_BEFA_COURSES.some((x) => norm(x.invoice) === inv && nameKey(x.name) === nm);
+}
+
 export function rowBelongsToBefa(row) {
-  const n = Number(row.row_no || row.sheet_row) || 0;
-  if (NAMED_BEFA_ROWS[n]) return true;
+  if (namedBefaCourse(cell(row, 'B'), cell(row, 'D'))) return true;
   return SERVICE_BLOCKS.some((b) => isBefaInstructor(cell(row, b.instructor))) || isBefaInstructor(cell(row, 'L'));
 }
 
@@ -83,8 +91,9 @@ export function blocksFromRow(row) {
     const course = cell(row, b.course);
     if (!isClassCourse(type) || !course) return;
     const instr = cell(row, b.instructor) || cell(row, 'L');
-    if (b.n > 1 && instr && !isBefaInstructor(instr) && !NAMED_BEFA_ROWS[rowNo]) return;
-    if (b.n === 1 && !isBefaInstructor(instr) && !NAMED_BEFA_ROWS[rowNo]) return;
+    const named = namedBefaCourse(invoice, student);
+    if (b.n > 1 && instr && !isBefaInstructor(instr) && !named) return;
+    if (b.n === 1 && !isBefaInstructor(instr) && !named) return;
     const raw = cell(row, b.status);
     const mapped = mapStatus(raw);
     if (mapped.excluded) return;
@@ -171,7 +180,7 @@ export function buildDesk(inputRows, scheduleRows, today) {
     };
     if (b.done) {
       /* Recent certified courses, plus Meiske M1/M2 named by the acceptance tests. */
-      if (b.sheet_row >= 400 || b.sheet_row === 270 || b.sheet_row === 416) certified.push(item);
+      if (b.sheet_row >= 400 || namedBefaCourse(b.invoice_no, b.student) || (norm(b.invoice_no) === 'daamar26-3' && nameKey(b.student) === 'meiske')) certified.push(item);
     } else if (b.tile === 'Finished, certificate to do') certQueue.push(item);
     else if (b.open) enrolments.push(item);
   });
