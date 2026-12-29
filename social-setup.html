@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Social setup · Befalia OS</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; font-family: Georgia, serif; background: #07141c; color: #e8f6fb; line-height: 1.5; }
+    main { max-width: 720px; margin: 0 auto; padding: 28px 18px 64px; }
+    a { color: #2ee6ff; }
+    h1, h2 { font-weight: 500; }
+    h1 { font-size: 28px; margin-bottom: 8px; }
+    h2 { font-size: 20px; margin-top: 28px; }
+    p, li { color: #c5dbe3; }
+    code { font-family: ui-monospace, monospace; font-size: 13px; color: #9ff3ff; }
+    .note { color: #8fb0bb; font-size: 14px; }
+    table { width: 100%; border-collapse: collapse; margin: 12px 0 20px; font-size: 14px; }
+    th, td { border-bottom: 1px solid #1d3a46; text-align: left; padding: 8px 6px; vertical-align: top; }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="note"><a href="/">← Back to Befalia OS</a></p>
+    <h1>Connect the Social accounts</h1>
+    <p>The Social tab can fill itself every day. Until an account is connected, its card says Connect. You can still log a number by hand.</p>
+    <p class="note">Never paste a token or secret into GitHub, Notion comments, or chat. Put keys only in Vercel Environment Variables, then redeploy.</p>
+
+    <h2>What to add in Vercel</h2>
+    <table>
+      <tr><th>Account</th><th>Variables</th></tr>
+      <tr><td>YouTube</td><td><code>YOUTUBE_API_KEY</code></td></tr>
+      <tr><td>Instagram @befalia</td><td><code>META_APP_ID</code>, <code>META_APP_SECRET</code>, <code>IG_TOKEN_BEFALIA</code></td></tr>
+      <tr><td>Instagram @mermaidbefa</td><td><code>META_APP_ID</code>, <code>META_APP_SECRET</code>, <code>IG_TOKEN_MERMAIDBEFA</code></td></tr>
+      <tr><td>TikTok @befalia</td><td><code>TIKTOK_CLIENT_KEY</code>, <code>TIKTOK_CLIENT_SECRET</code>, then Connect TikTok on the Social tab</td></tr>
+    </table>
+    <p>After saving the variables, redeploy, open Social, and tap Refresh. The same steps, with every click, are in <a href="https://github.com/diveartsacademy/befalia-os-app/blob/main/docs/social.md">docs/social.md</a>.</p>
+
+    <h2>YouTube</h2>
+    <ol>
+      <li>Open Google Cloud Console and enable YouTube Data API v3.</li>
+      <li>Create an API key.</li>
+      <li>Save it in Vercel as <code>YOUTUBE_API_KEY</code>.</li>
+      <li>Redeploy, then tap Refresh on Social.</li>
+    </ol>
+
+    <h2>Instagram</h2>
+    <ol>
+      <li>Switch each account to Creator or Business and link it to a Facebook Page.</li>
+      <li>Create a Meta app and copy the App ID and App Secret into <code>META_APP_ID</code> and <code>META_APP_SECRET</code>.</li>
+      <li>In Graph API Explorer, generate a token with <code>pages_show_list</code>, <code>pages_read_engagement</code>, <code>instagram_basic</code>, and <code>instagram_manage_insights</code>.</li>
+      <li>Copy the Page token for that Instagram account and exchange it for a long-lived token.</li>
+      <li>Save @befalia as <code>IG_TOKEN_BEFALIA</code> and @mermaidbefa as <code>IG_TOKEN_MERMAIDBEFA</code>.</li>
+      <li>Redeploy, then tap Refresh.</li>
+    </ol>
+
+    <h2>TikTok</h2>
+    <ol>
+      <li>Create a TikTok developer app with Login Kit.</li>
+      <li>Add scopes <code>user.info.basic</code>, <code>user.info.profile</code>, and <code>user.info.stats</code>.</li>
+      <li>Set the redirect URI to <code>https://befalia-os-app.vercel.app/tiktok-callback</code>.</li>
+      <li>Save the client key and secret in Vercel, redeploy, then tap Connect TikTok and sign in as @befalia.</li>
+    </ol>
+
+    <p class="note">The daily job runs at 00:20 WITA. Refresh runs the same update immediately. A number you typed yourself is kept.</p>
+  </main>
+</body>
+</html>

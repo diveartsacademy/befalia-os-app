@@ -7,12 +7,21 @@ import vm from 'node:vm';
 process.env.OS_KEY = 'os-key';
 process.env.NOTION_TOKEN = 'notion-token-test';
 process.env.SOCIAL_DB_ID = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+process.env.CRON_SECRET = 'cron-secret-test';
 delete process.env.ZERNIO_API_KEY;
 delete process.env.ZERNIO_PERSONAL_ACCOUNT_IDS;
 delete process.env.ZERNIO_API_BASE;
+delete process.env.YOUTUBE_API_KEY;
+delete process.env.IG_TOKEN_BEFALIA;
+delete process.env.IG_TOKEN_MERMAIDBEFA;
+delete process.env.META_APP_ID;
+delete process.env.META_APP_SECRET;
+delete process.env.TIKTOK_CLIENT_KEY;
+delete process.env.TIKTOK_CLIENT_SECRET;
 
 const social = await import('../api/_social.js');
 const zernio = await import('../api/_zernio-sync.js');
+const sync = await import('../api/_social-sync.js');
 const { default: handler, resetDbCache } = await import('../api/_social-route.js');
 
 let n = 0;
@@ -200,6 +209,66 @@ globalThis.fetch = async (url, init = {}) => {
   if (u.includes('/blocks/' + SOCIAL_PAGE + '/children') && (init.method || 'GET') === 'GET') {
     return new Response(JSON.stringify({ results: children, has_more: false }), { status: 200 });
   }
+  if (u.includes('googleapis.com/youtube')) {
+    if (u.includes('/channels?')) {
+      return new Response(JSON.stringify({
+        items: [{
+          id: 'UCD8NyW-e1aadBdEulOxC3eA',
+          statistics: { subscriberCount: '21', viewCount: '481', videoCount: '1', hiddenSubscriberCount: false },
+          contentDetails: { relatedPlaylists: { uploads: 'UU-test-uploads' } },
+        }],
+      }), { status: 200 });
+    }
+    if (u.includes('/playlistItems?')) {
+      return new Response(JSON.stringify({ items: [{ contentDetails: { videoId: 'vid1' } }] }), { status: 200 });
+    }
+    if (u.includes('/videos?')) {
+      return new Response(JSON.stringify({ items: [{ id: 'vid1', snippet: { title: 'Harbour clip' }, statistics: { viewCount: '12', likeCount: '3', commentCount: '1' } }] }), { status: 200 });
+    }
+    return new Response('no', { status: 500 });
+  }
+  if (u.includes('graph.facebook.com') || u.includes('graph.instagram.com')) {
+    if (u.includes('/me?')) {
+      const token = decodeURIComponent((u.split('access_token=')[1] || '').split('&')[0]);
+      const username = token.includes('mermaid') ? 'mermaidbefa' : 'befalia';
+      return new Response(JSON.stringify({ id: 'ig-' + username, username, followers_count: 40, media_count: 5 }), { status: 200 });
+    }
+    if (u.includes('/insights?')) {
+      return new Response(JSON.stringify({
+        data: [
+          { name: 'reach', total_value: { value: 18 } },
+          { name: 'accounts_engaged', total_value: { value: 7 } },
+          { name: 'saves', total_value: { value: 2 } },
+        ],
+      }), { status: 200 });
+    }
+    if (u.includes('refresh_access_token') || u.includes('oauth/access_token')) {
+      return new Response(JSON.stringify({ access_token: 'ig-refreshed-befalia', expires_in: 5000000 }), { status: 200 });
+    }
+    return new Response('no', { status: 500 });
+  }
+  if (u.includes('open.tiktokapis.com')) {
+    if (u.includes('/oauth/token')) {
+      return new Response(JSON.stringify({
+        access_token: 'tt-access', refresh_token: 'tt-refresh-2', expires_in: 7200, refresh_expires_in: 86400, open_id: 'oid', scope: 'user.info.stats',
+      }), { status: 200 });
+    }
+    if (u.includes('/user/info')) {
+      return new Response(JSON.stringify({ data: { user: { username: 'befalia', follower_count: 9, likes_count: 11, video_count: 2 } } }), { status: 200 });
+    }
+    return new Response('no', { status: 500 });
+  }
+  if (u.includes('/databases/' + DB) && !u.includes('/query') && (init.method || 'GET') === 'GET') {
+    return new Response(JSON.stringify({
+      properties: { Source: { select: { options: [{ name: 'Manual' }, { name: 'Zernio' }, { name: 'YouTube' }, { name: 'Instagram' }, { name: 'TikTok' }] } } },
+    }), { status: 200 });
+  }
+  if (u.includes('/databases/' + DB) && init.method === 'PATCH') {
+    return new Response(JSON.stringify({ id: DB }), { status: 200 });
+  }
+  if (u.includes('/blocks/') && init.method === 'DELETE') {
+    return new Response(JSON.stringify({ id: 'gone' }), { status: 200 });
+  }
   if (u.endsWith('/databases') && init.method === 'POST') {
     createdDb++;
     assert.equal(body.parent.page_id, SOCIAL_PAGE);
@@ -212,10 +281,23 @@ globalThis.fetch = async (url, init = {}) => {
     return new Response(JSON.stringify({ results: pages, has_more: false }), { status: 200 });
   }
   if (u.endsWith('/pages') && init.method === 'POST') {
+    if (body && body.parent && body.parent.page_id) {
+      const id = 'vault1';
+      children.push({ id, type: 'child_page', child_page: { title: 'Social sync tokens (do not delete)' } });
+      vaultBlocks = (body.children || []).slice();
+      return new Response(JSON.stringify({ id, object: 'page' }), { status: 200 });
+    }
     const id = 'p' + pages.length;
     const pg = pageOf(id, body.properties);
     pages.push(pg);
     return new Response(JSON.stringify(pg), { status: 200 });
+  }
+  if (u.includes('/blocks/vault1/children') && (init.method || 'GET') === 'GET') {
+    return new Response(JSON.stringify({ results: vaultBlocks, has_more: false }), { status: 200 });
+  }
+  if (u.includes('/blocks/vault1/children') && init.method === 'PATCH') {
+    vaultBlocks = (body.children || []).slice();
+    return new Response(JSON.stringify({ results: vaultBlocks }), { status: 200 });
   }
   if (u.includes('/pages/') && init.method === 'GET') {
     const id = u.split('/pages/')[1];
@@ -232,9 +314,16 @@ globalThis.fetch = async (url, init = {}) => {
   }
   return new Response('not faked: ' + u, { status: 500 });
 };
-const run = async (method, body, key = 'os-key', query) => {
-  const res = { s: 0, j: null, h: {}, setHeader(k, v) { this.h[k] = v; }, status(s) { this.s = s; return this; }, json(j) { this.j = j; return this; } };
-  await handler({ method, headers: { 'x-os-key': key }, body, query }, res);
+let vaultBlocks;
+const run = async (method, body, key = 'os-key', query, extraHeaders) => {
+  const res = {
+    s: 0, j: null, h: {}, statusCode: 0,
+    setHeader(k, v) { this.h[k] = v; },
+    status(s) { this.s = s; this.statusCode = s; return this; },
+    json(j) { this.j = j; return this; },
+    end() { return this; },
+  };
+  await handler({ method, headers: Object.assign({ 'x-os-key': key }, extraHeaders || {}), body, query, url: '' }, res);
   return res;
 };
 const reset = () => {
@@ -242,9 +331,18 @@ const reset = () => {
   calls = [];
   children = [];
   createdDb = 0;
+  vaultBlocks = [];
   process.env.SOCIAL_DB_ID = DB;
+  process.env.CRON_SECRET = 'cron-secret-test';
   delete process.env.ZERNIO_API_KEY;
   delete process.env.ZERNIO_PERSONAL_ACCOUNT_IDS;
+  delete process.env.YOUTUBE_API_KEY;
+  delete process.env.IG_TOKEN_BEFALIA;
+  delete process.env.IG_TOKEN_MERMAIDBEFA;
+  delete process.env.META_APP_ID;
+  delete process.env.META_APP_SECRET;
+  delete process.env.TIKTOK_CLIENT_KEY;
+  delete process.env.TIKTOK_CLIENT_SECRET;
   resetDbCache();
 };
 const zernioCalls = () => calls.filter((c) => c.u.includes('zernio.com'));
@@ -253,6 +351,10 @@ const leaked = (j) => {
   assert.equal(s.includes('notion-token-test'), false);
   assert.equal(s.includes('zernio-key-test'), false);
   assert.equal(s.includes('acctbefalia01'), false);
+  assert.equal(s.includes('youtube-key-test'), false);
+  assert.equal(s.includes('ig-token-befalia'), false);
+  assert.equal(s.includes('tt-refresh'), false);
+  assert.equal(s.includes('cron-secret-test'), false);
 };
 
 await t('no key means no data and no Notion call', async () => {
@@ -350,6 +452,7 @@ await t('sync with no personal id does not call Zernio, and a failure leaves the
   assert.equal(skipped.s, 200);
   assert.equal(skipped.j.skipped, true);
   assert.equal(zernioCalls().length, 0);
+  assert.equal(calls.filter((c) => c.u.includes('googleapis.com') || c.u.includes('graph.facebook.com') || c.u.includes('tiktokapis.com')).length, 0);
   assert.equal(skipped.j.view.cards.find((c) => c.account.handle === '@befalia').headline.followers, 50);
   leaked(skipped.j);
   process.env.ZERNIO_API_KEY = 'zernio-key-test';
@@ -390,7 +493,7 @@ await t('a configured sync is GET only, skips a month already logged, and hides 
   assert.ok(r.j.kept >= 1);
   leaked(r.j);
   const again = await run('POST', { action: 'sync' });
-  assert.equal(again.j.saved, 0);
+  assert.equal(again.j.view.cards.find((c) => c.account.handle === '@befalia').history.find((h) => h.when === '2026-11-01' && h.active !== false).followers, 50);
 });
 
 await t('the desk shares the notion function, and a plain notion call is not a social write', async () => {
@@ -438,11 +541,98 @@ await t('the page shows the personal accounts, an honest empty log, and a disabl
   const view = social.viewModel([], today);
   view.zernio = zernio.zernioStatus({});
   const html = ctx.__socRender(view);
-  for (const bit of ['@befalia', '@mermaidbefa', 'UCD8NyW-e1aadBdEulOxC3eA', 'Personal', 'ask Befa', 'monthly cost', 'Scout', 'Sonar', 'Muse', 'Nothing logged yet', 'not logged']) {
+  for (const bit of ['@befalia', '@mermaidbefa', 'UCD8NyW-e1aadBdEulOxC3eA', 'Personal', 'ask Befa', 'monthly cost', 'Scout', 'Sonar', 'Muse', 'Nothing logged yet', 'Connect', 'Setup steps']) {
     assert.ok(html.includes(bit), bit);
   }
+  assert.equal(html.includes('not logged'), false);
+  assert.match(html, /instagram\.com\/befalia/);
+  assert.match(html, /instagram\.com\/mermaidbefa/);
+  assert.match(html, /tiktok\.com\/@befalia/);
+  assert.match(html, /youtube\.com\/channel\/UCD8NyW-e1aadBdEulOxC3eA/);
+  assert.match(html, /3a3eb411ed7a81db81fad03bc31258cd/);
+  assert.match(html, /3a3eb411ed7a81af8db0ee520467b0fc/);
   assert.equal(/seadivatails|seadiva\.official|@divearts/.test(html), false);
   assert.match(html, /id="soc-zernio"[^>]*disabled/);
+});
+
+await t('YouTube, Instagram and TikTok pulls keep blanks empty and never invent reach', async () => {
+  const yt = await sync.pullYouTube({
+    env: { YOUTUBE_API_KEY: 'youtube-key-test' },
+    today,
+    recordedAt: '2026-12-29T00:00:00.000Z',
+    fetchImpl: async (url) => {
+      const u = String(url);
+      if (u.includes('/channels?')) {
+        return new Response(JSON.stringify({ items: [{ id: 'UCD8NyW-e1aadBdEulOxC3eA', statistics: { subscriberCount: '21', viewCount: '481', videoCount: '1' }, contentDetails: { relatedPlaylists: { uploads: 'UU1' } } }] }), { status: 200 });
+      }
+      if (u.includes('/playlistItems?')) return new Response(JSON.stringify({ items: [{ contentDetails: { videoId: 'vid1' } }] }), { status: 200 });
+      return new Response(JSON.stringify({ items: [{ id: 'vid1', snippet: { title: 'Harbour clip' }, statistics: { viewCount: '12', likeCount: '3' } }] }), { status: 200 });
+    },
+  });
+  assert.equal(yt.ok, true);
+  assert.equal(yt.snapshots[0].followers, 21);
+  assert.equal(yt.snapshots[0].posts, 1);
+  assert.equal(yt.snapshots[0].reach, null);
+  assert.equal(yt.snapshots[0].extras.views, 481);
+  assert.equal(yt.snapshots[0].recent[0].views, 12);
+  const none = await sync.pullYouTube({ env: {}, fetchImpl: async () => { throw new Error('no'); } });
+  assert.equal(none.skipped, true);
+});
+
+await t('Refresh writes a YouTube day and month, keeps a manual row, and hides the key', async () => {
+  reset();
+  process.env.YOUTUBE_API_KEY = 'youtube-key-test';
+  await run('POST', { action: 'snapshot', account: 'youtube:UCD8NyW-e1aadBdEulOxC3eA', grain: 'Month', date: today, followers: 3 });
+  const r = await run('POST', { action: 'sync' });
+  assert.equal(r.s, 200, JSON.stringify(r.j));
+  leaked(r.j);
+  const card = r.j.view.cards.find((c) => c.account.platform === 'youtube');
+  const month = card.history.find((h) => h.grain === 'Month' && h.when === today.slice(0, 7) + '-01' && h.active !== false);
+  assert.equal(month.source, 'Manual');
+  assert.equal(month.followers, 3);
+  const day = card.history.find((h) => h.grain === 'Day' && h.source === 'YouTube' && h.active !== false);
+  assert.equal(day.followers, 21);
+  assert.equal(day.reach, null);
+  assert.equal(r.j.view.connect.youtube.ready, true);
+  const again = await run('POST', { action: 'sync' });
+  const days = again.j.view.cards.find((c) => c.account.platform === 'youtube').history.filter((h) => h.grain === 'Day' && h.source === 'YouTube' && h.active !== false);
+  assert.equal(days.length, 1);
+  assert.equal(days[0].followers, 21);
+});
+
+await t('Instagram tokens stay off the desk, and TikTok connect needs the app keys', async () => {
+  reset();
+  process.env.IG_TOKEN_BEFALIA = 'ig-token-befalia';
+  process.env.META_APP_ID = 'meta-app';
+  process.env.META_APP_SECRET = 'meta-secret';
+  const r = await run('POST', { action: 'sync' });
+  assert.equal(r.s, 200, JSON.stringify(r.j));
+  leaked(r.j);
+  const ig = r.j.view.cards.find((c) => c.account.key === 'instagram:@befalia');
+  assert.equal(ig.headline.followers, 40);
+  assert.equal(ig.headline.reach, 18);
+  assert.equal(ig.headline.engagement, 7);
+  assert.equal(r.j.view.connect.instagram['instagram:@befalia'].ready, true);
+  assert.equal(r.j.view.connect.instagram['instagram:@mermaidbefa'].ready, false);
+  const start = await run('POST', { action: 'tiktok-start' });
+  assert.equal(start.s, 400);
+  process.env.TIKTOK_CLIENT_KEY = 'tt-key';
+  process.env.TIKTOK_CLIENT_SECRET = 'tt-secret';
+  const go = await run('POST', { action: 'tiktok-start' });
+  assert.equal(go.s, 200, JSON.stringify(go.j));
+  assert.match(go.j.url, /tiktok\.com\/v2\/auth\/authorize/);
+  assert.equal(JSON.stringify(go.j).includes('tt-secret'), false);
+});
+
+await t('the daily cron refuses a missing secret and returns counts only', async () => {
+  reset();
+  const denied = await run('GET', null, '', { cron: '1' });
+  assert.equal(denied.s, 401);
+  const ok = await run('GET', null, '', { cron: '1' }, { authorization: 'Bearer cron-secret-test' });
+  assert.equal(ok.s, 200, JSON.stringify(ok.j));
+  assert.equal(ok.j.skipped, true);
+  assert.equal(JSON.stringify(ok.j).includes('@befalia'), false);
+  leaked(ok.j);
 });
 
 console.log(n + ' social tests passed');

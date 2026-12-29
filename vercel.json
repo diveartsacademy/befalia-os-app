@@ -7,12 +7,18 @@
     { "source": "/api/kitchen", "destination": "/api/notion?kitchen=1" },
     { "source": "/api/home", "destination": "/api/notion?home=1" },
     { "source": "/api/reminders", "destination": "/api/tasks?reminders=1" },
-    { "source": "/api/siri", "destination": "/api/tasks?siri=1" }
+    { "source": "/api/siri", "destination": "/api/tasks?siri=1" },
+    { "source": "/api/social-cron", "destination": "/api/notion?social=1&cron=1" },
+    { "source": "/tiktok-callback", "destination": "/api/notion?social=1&tiktok=callback" }
   ],
   "crons": [
     {
       "path": "/api/daily",
       "schedule": "5 16 * * *"
+    },
+    {
+      "path": "/api/social-cron",
+      "schedule": "20 16 * * *"
     }
   ]
 }
