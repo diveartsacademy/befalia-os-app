@@ -83,10 +83,10 @@ t('Ching is Input Data row 456, DAAAUG26-4, Not started yet', () => {
   assert.equal(d.enrolments.some((e) => e.sheet_row === 172), false);
 });
 
-t('Meiske M1 row 270 and M2 row 416 are certified; Tika is in progress with 2-10 Jan classes', () => {
+t('Meiske M1 and M2 are certified by invoice + name; Tika is in progress with 2-10 Jan classes', () => {
   const d = buildDesk(INPUT, SCHED, today);
-  assert.ok(d.certified.find((e) => e.sheet_row === 270 && /M1/.test(e.course)));
-  assert.ok(d.certified.find((e) => e.sheet_row === 416));
+  assert.ok(d.certified.find((e) => e.invoice_no === '265' && e.student === 'Meiske' && /M1/.test(e.course)));
+  assert.ok(d.certified.find((e) => e.invoice_no === 'DAAMar26-3' && /Meiske/.test(e.student)));
   const tika = d.enrolments.find((e) => e.invoice_no === 'DAASEP26-4');
   assert.equal(tika.status, 'In Progress');
   assert.deepEqual(d.upcoming.map((u) => u.date), ['2027-01-02', '2027-01-03', '2027-01-09', '2027-01-10']);
@@ -128,6 +128,14 @@ t('2. STUDENTS accounting columns are identified from the header and not treated
   assert.ok(acc.some((h) => /% based/.test(h)));
   assert.ok(c.mirrored.some((x) => x.header === 'Status'));
   assert.ok(c.mirrored.some((x) => /INV No/.test(x.header)));
+});
+
+t('named Befa courses stay included when the sheet row number shifts', () => {
+  const shifted = INPUT.map((r) => r.row_no === 270 || r.row_no === 475 || r.row_no === 477 ? { ...r, row_no: r.row_no + 20 } : r);
+  const d = buildDesk(shifted, SCHED, today);
+  assert.ok(d.certified.find((e) => e.invoice_no === '265' && e.student === 'Meiske'));
+  assert.ok(d.enrolments.find((e) => e.invoice_no === 'DAADEC26-2' && /Enti/.test(e.student)));
+  assert.ok(d.enrolments.find((e) => e.invoice_no === 'DAADEC26-4' && /Chitra/.test(e.student)));
 });
 
 t('schedule dates like Sat 2 Jan 2027 parse to ISO', () => {
