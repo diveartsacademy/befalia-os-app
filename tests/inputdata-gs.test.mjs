@@ -1,0 +1,114 @@
+/* Apps Script Input Data write + 2. STUDENTS mirror.
+   Run: node tests/inputdata-gs.test.mjs */
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+
+function sheet(values) {
+  const rows = values.map((r) => r.slice());
+  const written = [];
+  return {
+    rows, written,
+    getLastRow: () => rows.length,
+    getLastColumn: () => Math.max(...rows.map((r) => r.length), 1),
+    getMaxRows: () => Math.max(rows.length, 20),
+    getRange(r, c, nr = 1, nc = 1) {
+      return {
+        getDisplayValues: () => {
+          const out = [];
+          for (let i = 0; i < nr; i++) {
+            const line = rows[r - 1 + i] || [];
+            out.push(Array.from({ length: nc }, (_, j) => String(line[c - 1 + j] == null ? '' : line[c - 1 + j])));
+          }
+          return out;
+        },
+        setValue(v) {
+          while (rows.length < r) rows.push([]);
+          rows[r - 1][c - 1] = v;
+          written.push([r, c, v]);
+        },
+        setNote() {},
+        clearContent() {},
+        protect() { return { setDescription() {}, setWarningOnly() {} }; },
+        getDataValidation: () => null,
+      };
+    },
+    getProtections: () => [],
+  };
+}
+
+const input = [
+  ['', '', '', ''],
+  ['', '', '', ''],
+  ['', '', '', ''],
+  ['', '', '', ''],
+  ['Payment', 'Invoice No', '', 'Full Name', '', '', '', '', '', 'SERVICE TYPE', 'Status', 'Instructor', 'Item'],
+];
+while (input.length < 472) input.push([]);
+input[471] = ['PAID', 'DAAOCT26-9', '', 'Naomi Wiliady', '', '', '', '', '', 'Class & Course', 'Scheduled, In Progress', 'Befalia', 'MFI J3'];
+
+const students = [
+  [], [], [], [],
+  ['Status', 'Name', 'Student ID', 'Whatsapp', 'E-mail', 'Date of 1st course', 'INV No.', 'Course', '', '', '', 'Price (IDR)', 'TOTAL INCOME PRICE (IDR)', 'Referal', '', 'Date', 'Location', 'SESSION', 'Cost'],
+  ['Not Started yet', 'Naomi Wiliady', '', '', '', '', 'DAAOCT26-9', 'MFI J3', '', '', '', 'Rp2,750,000'],
+  ['Not Started yet', 'Ghost Student', '', '', '', '', 'OLD-1', 'Old course', '', '', '', 'Rp1'],
+];
+
+const inputSh = sheet(input);
+const studSh = sheet(students);
+const ctx = vm.createContext({
+  console,
+  SpreadsheetApp: {
+    openById: (id) => ({
+      getSheetByName: (n) => {
+        if (n === 'Input Data') return inputSh;
+        if (n === '2. STUDENTS') return studSh;
+        return null;
+      },
+    }),
+    flush() {},
+    ProtectionType: { RANGE: 'RANGE' },
+    DataValidationCriteria: { VALUE_IN_LIST: 'VALUE_IN_LIST' },
+  },
+  LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+  ScriptApp: { getProjectTriggers: () => [], deleteTrigger() {}, newTrigger: () => ({ timeBased: () => ({ everyMinutes: () => ({ create() {} }) }) }) },
+  Logger: { log() {} },
+});
+vm.runInContext('var WRITES_ = {}; var SS_ADMIN = "ADMIN";', ctx);
+vm.runInContext(fs.readFileSync(new URL('../apps-script/daa-instructor/InputData.gs', import.meta.url), 'utf8'), ctx);
+vm.runInContext(fs.readFileSync(new URL('../apps-script/daa-instructor/MirrorStudents.gs', import.meta.url), 'utf8'), ctx);
+
+const setStatus = vm.runInContext('WRITES_.setInputDataStatus', ctx);
+const dry = vm.runInContext('syncStudentsDryRun', ctx);
+const now = vm.runInContext('syncStudentsNow', ctx);
+
+let n = 0; const t = (name, fn) => { fn(); n++; console.log('ok', n, name); };
+
+t('setInputDataStatus writes column K by invoice + name, not by row number', () => {
+  const out = setStatus({ student: 'Naomi Wiliady', invoice_no: 'DAAOCT26-9', course: 'MFI J3', status: 'course done, waiting for certificate' }, 'test');
+  assert.equal(out.body.ok, true);
+  assert.equal(out.body.sheet_row, 472);
+  assert.equal(inputSh.rows[471][10], 'course done, waiting for certificate');
+});
+
+t('a missing or ambiguous match writes nothing', () => {
+  assert.throws(() => setStatus({ student: 'Nobody', invoice_no: 'DAAOCT26-9', status: 'done' }), /No Input Data row/);
+});
+
+t('dry-run reports updates, adds and unmatched rows without writing', () => {
+  const before = studSh.written.length;
+  const plan = dry();
+  assert.equal(studSh.written.length, before);
+  assert.ok(plan.updates.some((u) => u.invoice === 'DAAOCT26-9'));
+  assert.ok(plan.flags.some((f) => f.student === 'Ghost Student'));
+  assert.ok(plan.accounting.some((c) => /Price/.test(c.header)));
+});
+
+t('sync writes status and flags unmatched rows, never Price', () => {
+  now();
+  assert.equal(studSh.rows[5][0], 'course done, waiting for certificate');
+  assert.equal(studSh.rows[5][11], 'Rp2,750,000', 'accounting Price is left alone');
+  assert.equal(studSh.rows[6][1], 'Ghost Student', 'unmatched row is not deleted');
+});
+
+console.log('\n' + n + ' passed');

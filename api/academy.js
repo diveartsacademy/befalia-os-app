@@ -1,56 +1,40 @@
-/* /api/academy — Befa's instructor dashboard on the Business tab (14 Oct 2026).
+/* /api/academy — Befa's instructor dashboard on the Business tab.
    ---------------------------------------------------------------------------
-   Asked by Befa: in Business, DiveArts Academy, her own instructor view. The
-   students who have not finished, her schedule, the courses that are finished
-   but still need a certificate, a button to make the DiveArts (DAA)
-   certificate and to process the PADI or MFI one, and every certificate
-   showing in the student's portal.
+   BTC-78 (30 Dec 2026): the desk reads ADMIN DIVEARTS ACADEMY → Input Data,
+   not Befa's "2. STUDENTS" copy. Live Sheets is tried first with the existing
+   Google OAuth vars; if that token cannot see the sheet, the hourly
+   divearts.sheet_raw mirror is read through befalia-academy (BIZ_FEED_KEY).
+
+   Status buttons write Input Data column K (or T/AB/AJ for a later service),
+   keyed by DAA invoice + name, never by row number. They do not write
+   2. STUDENTS.
 
    Reads
-     GET   the instructor sheet service ("DAA Instructor - scripts", action
-           bootstrap), cut to Befa's own rows (diveartsacademy@gmail.com):
-             enrolments  her open courses, as her "2. STUDENTS" sheet has them
-             certQueue   her courses with status "course done, waiting for
-                         certificate"
-             upcoming    her classes from today on (the Schedule Manager)
-           plus, from the student portal, the certificates Befalia OS already
-           made for those invoices and the portal students whose names match.
-           The sheet read takes 30 to 45 seconds; the page keeps the last answer.
+     GET   Input Data Class & Course rows for Befa, plus OS_SCHEDULE for
+           Coming up, plus portal certificates and name matches.
 
-   Writes (POST, each one thing)
-     {action:'status', sheet_row, student, invoice_no, to:'wait'|'done'}
-           column A of that one block in her sheet: "course done, waiting for
-           certificate" or "done (certificate issued-if required)". The sheet
-           service refuses if the row no longer holds that student and invoice.
-     {action:'cert', step:'submit'|'unsubmit'|'issue', invoice_no, agency,
-           profile_id, course_name, number, issued_on, file_url}
-           one certificate in the student portal (portal.befalia_certs).
-     {action:'cert_file', profile_id, data_base64}
-           stores the DAA certificate image, returns its address.
-     {action:'match', names}
-           portal students that could be these names.
+   Writes (POST)
+     {action:'status', student, invoice_no, course, to:'wait'|'done'}
+     {action:'cert', ...} {action:'cert_file', ...} {action:'match', names}
 
-   Gate: the OS key (x-os-key). Env: DAA_API_KEY (the sheet service key, the
-   same one /api/classlog uses), BIZ_FEED_KEY (the portal door).
+   Gate: OS_KEY. Env: BIZ_FEED_KEY, optional Google OAuth, DAA_API_KEY for
+   the Apps Script write fallback.
    --------------------------------------------------------------------------- */
 import { createHash } from 'node:crypto';
 import { requireKey } from './_auth.js';
 import { academy, UUID_RE } from './_academy.js';
+import { STATUS_TO, buildDesk, counters, findUniqueBlock } from './_input-data.js';
+import { readLiveAcademy, writeInputStatus } from './_sheets.js';
 
 export const config = { maxDuration: 60 };
 
 export const ME = 'diveartsacademy@gmail.com';
 const DAA_FALLBACK_URL = 'https://script.google.com/macros/s/AKfycbwJ5s1d9I6-aEwufZq3HIL6ps4JURIAhqdytcm9vQzdTjmPOD6KfcCwVRxoBJqzxvVvrw/exec';
 const daaUrl = () => process.env.DAA_API_URL || DAA_FALLBACK_URL;
-export const STATUS_TO = { wait: 'course done, waiting for certificate', done: 'done (certificate issued-if required)' };
+export { STATUS_TO };
 const AGENCIES = ['PADI', 'MFI', 'AIDA', 'EFR', 'DiveArts'];
 export const REF_RE = /^[0-9a-f]{16}(-[0-9]{1,2})?(\.[a-z0-9]{1,8})?$/;
 
-/* Packages (14 Oct 2026, Befa): a package is several courses, and every course
-   in it gets its own certificate, both the DAA one and the agency one. Names
-   follow PADI standards naming for Underwater Dance (her choice). The course
-   text in her sheet decides which package it is; anything else is one course.
-   Order is the order the student takes them. */
 export const PACKAGES = [
   { test: (c) => /underwater dance/i.test(c) && /zero\s*to\s*hero/i.test(c),
     parts: [{ key: 'uwd', title: 'PADI Underwater Dance Specialty', agencies: ['PADI'] },
@@ -65,8 +49,6 @@ export const PACKAGES = [
     parts: [{ key: 'mi', title: 'PADI Mermaid Instructor', agencies: ['PADI'] },
             { key: 'efr', title: 'Emergency First Response (EFR)', agencies: ['EFR'] }] },
 ];
-/* The courses inside one sheet block. A package lists its parts; any other
-   course is a single part with no key, whose name the desk proposes. */
 export function partsFor(course) {
   const pk = PACKAGES.find((p) => p.test(String(course || '')));
   if (pk) return pk.parts.map((x) => ({ ...x, agencies: x.agencies.slice() }));
@@ -80,9 +62,6 @@ export function witaDate(d = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Makassar', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 }
 
-/* Which agency certificates a course leads to, read from its name. The DAA
-   certificate is offered for every course, so it is not in this list. A
-   bundle can name two. Nothing is guessed when the name says nothing. */
 export function agenciesFor(course) {
   const c = String(course || '');
   const out = [];
@@ -99,21 +78,19 @@ const enrolOut = (e) => ({
   pay: str(e.pay, 40),
   course: str(e.course, 200), last_seen: str(e.last_seen, 40),
   sessions: Number(e.sessions) || 0, done: Number(e.done) || 0, plan: Number(e.plan) || 0,
+  raw_status: str(e.raw_status, 80), status_col: str(e.status_col, 4) || 'K', service: Number(e.service) || 1,
   agencies: agenciesFor(e.course),
   parts: partsFor(e.course),
+  whatsapp: str(e.whatsapp, 40),
+  row_label: 'Input Data row ' + (Number(e.sheet_row) || 0),
 });
 
-/* One reference per course block (14 Oct 2026, after review): invoice, student
-   and course together. One invoice can hold two blocks (DAAMAY26-14 does: one
-   student, two courses), so the invoice alone is not enough to tell them apart,
-   and a sheet row number moves when rows are inserted. Identical blocks get
-   -2, -3 in sheet order. The certificate in the portal carries this reference. */
 export function refOf(e) {
   const k = [e.invoice_no, e.student, e.course].map((x) => String(x || '').trim().toLowerCase().replace(/\s+/g, ' ')).join('|');
   return createHash('sha1').update(k).digest('hex').slice(0, 16);
 }
 export function addRefs(lists) {
-  const all = [].concat(...lists).sort((a, b) => a.sheet_row - b.sheet_row);
+  const all = [].concat(...lists).sort((a, b) => a.sheet_row - b.sheet_row || a.service - b.service);
   const seen = {};
   all.forEach((e) => { const r = refOf(e); seen[r] = (seen[r] || 0) + 1; e.ref = seen[r] > 1 ? r + '-' + seen[r] : r; });
   const per = {};
@@ -121,13 +98,10 @@ export function addRefs(lists) {
   all.forEach((e) => { e.blocks_on_invoice = per[e.invoice_no]; });
 }
 
-/* Befa's slice of the sheet service's bootstrap. Pure, so it can be tested. */
+/* Kept so older tests that still pass a bootstrap object keep working. */
 export function cut(boot, today) {
   const mine = (x) => String(x && x.instructor_email || '').toLowerCase() === ME;
   const enrolments = (boot.enrolments || []).filter(mine).map((e) => ({ ...enrolOut(e), whatsapp: str(e.whatsapp, 40) }));
-  /* Each course carries the student's WhatsApp number, so the certificate can
-     be sent from the card (also right after "Course finished" moves it).
-     Befa's own desk, behind her key; she sends it herself. */
   const certQueue = (boot.certQueue || []).filter(mine).map((e) => ({ ...enrolOut(e), whatsapp: str(e.whatsapp, 40) }));
   addRefs([enrolments, certQueue]);
   const upcoming = (boot.assignments || [])
@@ -139,16 +113,33 @@ export function cut(boot, today) {
   return { enrolments, certQueue, upcoming };
 }
 
-async function bootstrap(fetchImpl) {
-  const key = process.env.DAA_API_KEY;
-  let r;
-  try { r = await fetchImpl(daaUrl() + '?action=bootstrap&key=' + encodeURIComponent(key), { redirect: 'follow' }); }
-  catch (e) { throw bad('The DAA sheet service could not be reached.', 502); }
-  const text = await r.text();
-  let j;
-  try { j = JSON.parse(text); } catch (e) { throw bad('The DAA sheet service did not answer with JSON (it sometimes does when Google is slow). Refresh.', 502); }
-  if (!j.ok) throw bad('The DAA sheet service refused: ' + (j.error || 'no reason given'), 502);
-  return j;
+function shapeDesk(raw, today) {
+  const built = buildDesk(raw.input_rows || [], raw.schedule_rows || [], today);
+  const enrolments = built.enrolments.map(enrolOut);
+  const certQueue = built.certQueue.map(enrolOut);
+  const certified = built.certified.map(enrolOut);
+  addRefs([enrolments, certQueue, certified]);
+  const upcoming = built.upcoming;
+  return { enrolments, certQueue, certified, upcoming, counts: counters({ enrolments, certQueue, upcoming }, today) };
+}
+
+async function readMirror(fetchImpl) {
+  const j = await academy({ action: 'desk' }, fetchImpl);
+  if (!j.ok) throw bad(j.error || 'The Input Data mirror could not be read.', 502);
+  return {
+    input_rows: j.input_rows || [],
+    schedule_rows: j.schedule_rows || [],
+    loaded_at: j.loaded_at || '',
+    via: j.via || 'divearts.sheet_raw',
+    source: 'Input Data',
+    freshness: j.freshness || null,
+  };
+}
+
+async function readSource(fetchImpl) {
+  const live = await readLiveAcademy(fetchImpl);
+  if (live.ok) return live;
+  return readMirror(fetchImpl);
 }
 
 async function sheetWrite(body, fetchImpl) {
@@ -164,18 +155,22 @@ async function sheetWrite(body, fetchImpl) {
   return j;
 }
 
+function ageMinutes(iso) {
+  const t = Date.parse(iso);
+  if (!t) return null;
+  return Math.round((Date.now() - t) / 60000);
+}
+
 export async function read(fetchImpl = fetch) {
   const today = witaDate();
-  const boot = await bootstrap(fetchImpl);
-  const out = cut(boot, today);
+  const raw = await readSource(fetchImpl);
+  const out = shapeDesk(raw, today);
   const keys = [];
-  /* Finished courses first: they are the ones whose certificates matter if the
-     list is ever cut. */
-  out.certQueue.concat(out.enrolments).filter((e) => e.invoice_no).forEach((e) => {
+  out.certQueue.concat(out.enrolments, out.certified).filter((e) => e.invoice_no).forEach((e) => {
     e.parts.forEach((pt) => keys.push(e.invoice_no + ':' + e.ref + (pt.key ? '.' + pt.key : '')));
   });
   keys.splice(120);
-  const names = [...new Set(out.certQueue.map((e) => e.student).filter(Boolean))];
+  const names = [...new Set(out.certQueue.concat(out.enrolments).map((e) => e.student).filter(Boolean))];
   const chunks = [];
   for (let i = 0; i < names.length; i += 20) chunks.push(names.slice(i, i + 20));
   const [certs, ...matched] = await Promise.all([
@@ -184,21 +179,39 @@ export async function read(fetchImpl = fetch) {
   ]);
   const badMatch = matched.find((m) => !m.ok);
   const portalError = !certs.ok ? certs.error : (badMatch ? badMatch.error : '');
+  const loaded = raw.loaded_at || new Date().toISOString();
+  const mins = ageMinutes(loaded);
+  const stale = !!(raw.freshness && raw.freshness.stale) || (mins != null && mins > 15 && raw.via !== 'live sheet');
   return { ok: true, at: new Date().toISOString(), today, ...out,
            certs: certs.ok ? certs.certs || [] : [], matches: badMatch ? [] : [].concat(...matched.map((m) => m.matches || [])),
-           certQueueKnown: Array.isArray(boot.certQueue), portalError: portalError || '' };
+           certQueueKnown: true, portalError: portalError || '',
+           source: 'Input Data', via: raw.via, loaded_at: loaded, stale,
+           staleWarning: stale ? 'Input Data mirror is more than 15 minutes old. The desk will refresh again shortly.' : '' };
 }
 
 export async function write(b, fetchImpl = fetch) {
   if (b.action === 'status') {
     const to = STATUS_TO[b.to];
     if (!to) throw bad('Unknown status.');
-    const row = Number(b.sheet_row);
-    if (!(row > 5)) throw bad('Which row? Refresh and try again.');
-    if (!str(b.student, 120) || !str(b.invoice_no, 40)) throw bad('The student and invoice are needed so the sheet can check the row. Refresh and try again.');
-    const j = await sheetWrite({ action: 'setEnrolStatus', instructor_email: ME, sheet_row: row,
-      student: str(b.student, 120), invoice_no: str(b.invoice_no, 40), status: to }, fetchImpl);
-    return { ok: true, sheet_row: j.sheet_row, from: j.from, to: j.to };
+    if (!str(b.student, 120) || !str(b.invoice_no, 40)) throw bad('The student and invoice are needed so Input Data can be matched. Refresh and try again.');
+    const raw = await readSource(fetchImpl);
+    const found = findUniqueBlock(raw.input_rows, b.invoice_no, b.student, b.course);
+    if (!found.ok) throw bad(found.error, 409);
+    const block = found.block;
+    const sheets = await writeInputStatus(fetchImpl, {
+      row_no: block.sheet_row, status_col: block.status_col, status: to,
+      invoice_no: block.invoice_no, student: block.student,
+    });
+    if (sheets.ok) return { ok: true, sheet_row: block.sheet_row, from: block.raw_status, to, via: 'sheets' };
+    if (!process.env.DAA_API_KEY) {
+      throw bad('Input Data could not be written. Google Sheets refused (' + (sheets.error || 'no Sheets access') + ') and DAA_API_KEY is not set for the Apps Script fallback. Nothing changed.', 503);
+    }
+    const j = await sheetWrite({
+      action: 'setInputDataStatus', instructor_email: ME,
+      student: str(b.student, 120), invoice_no: str(b.invoice_no, 40), course: str(b.course, 200),
+      status: to, status_col: block.status_col,
+    }, fetchImpl);
+    return { ok: true, sheet_row: j.sheet_row || block.sheet_row, from: j.from, to: j.to, via: 'apps-script' };
   }
   if (b.action === 'cert') {
     if (['submit', 'unsubmit', 'issue'].indexOf(b.step) < 0) throw bad('Unknown step.');
@@ -236,8 +249,8 @@ export async function write(b, fetchImpl = fetch) {
 
 export default async function handler(req, res) {
   if (!requireKey(req, res)) return;
-  if (!process.env.DAA_API_KEY && req.method === 'GET') {
-    res.status(503).json({ ok: false, notConnected: true, error: 'Not connected yet: DAA_API_KEY needs to be added in Vercel (the Script Property DAA_API_KEY of "DAA Instructor - scripts").' });
+  if (!process.env.BIZ_FEED_KEY && req.method === 'GET') {
+    res.status(503).json({ ok: false, notConnected: true, error: 'Not connected yet: BIZ_FEED_KEY needs to be added in Vercel (the Befalia feed key for the student portal and the Input Data mirror).' });
     return;
   }
   try {
@@ -246,7 +259,6 @@ export default async function handler(req, res) {
     let b = req.body;
     if (typeof b === 'string') { try { b = JSON.parse(b || '{}'); } catch (e) { b = {}; } }
     b = b || {};
-    if (b.action === 'status' && !process.env.DAA_API_KEY) throw bad('Not connected yet: DAA_API_KEY needs to be added in Vercel. Nothing changed.', 503);
     res.status(200).json(await write(b));
   } catch (e) {
     res.status(e.status || 500).json({ ok: false, error: e.message || 'Something failed.' });
