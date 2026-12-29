@@ -13,7 +13,7 @@ import {
   databaseSchema, chooseDb, witaDate, addDays, notionUrl, nid, mapPage, toProperties,
   cleanReminder, pickReminder, parseMediaUrl, cleanTopic, pickFive, condenseTranscript,
   fiveTakeaways, pickResurface, parseIcs, mergeAhead, cyclePhase, parseHealthPayload,
-  healthAssess, counts, SEED_REMINDERS, DEFAULT_TOPICS, fail, cleanText,
+  healthAssess, counts, SEED_REMINDERS, DEFAULT_TOPICS, fail, cleanText, decodeHtml,
 } from './_home.js';
 import { decodeJpeg } from './_food.js';
 
@@ -232,9 +232,9 @@ async function youtubeSearch(topic) {
   const r = await fetch(url);
   const d = await r.json().catch(() => ({}));
   return (d.items || []).map((it) => ({
-    title: (it.snippet && it.snippet.title) || 'YouTube video',
+    title: decodeHtml((it.snippet && it.snippet.title) || 'YouTube video'),
     url: it.id && it.id.videoId ? ('https://www.youtube.com/watch?v=' + it.id.videoId) : '',
-    why: ((it.snippet && it.snippet.channelTitle) || 'YouTube') + ' · ' + topic,
+    why: decodeHtml(((it.snippet && it.snippet.channelTitle) || 'YouTube') + ' · ' + topic),
     source: 'youtube',
     topic,
   })).filter((x) => x.url);
@@ -479,9 +479,9 @@ function reminderView(row) {
 function pickView(row) {
   return {
     id: row.id,
-    title: row.name,
+    title: decodeHtml(row.name),
     url: row.href,
-    why: (row.extra && row.extra.why) || row.text,
+    why: decodeHtml((row.extra && row.extra.why) || row.text),
     source: (row.extra && row.extra.source) || '',
     topic: (row.extra && row.extra.topic) || '',
     done: !!row.done,
@@ -493,10 +493,10 @@ function learningView(row) {
   return {
     id: row.id,
     day: row.day,
-    title: row.name,
+    title: decodeHtml(row.name),
     url: row.href,
-    takeaways: Array.isArray(extra.takeaways) ? extra.takeaways : [],
-    notes: extra.notes || row.text || '',
+    takeaways: Array.isArray(extra.takeaways) ? extra.takeaways.map(decodeHtml) : [],
+    notes: decodeHtml(extra.notes || row.text || ''),
     pending: !!extra.pending,
   };
 }

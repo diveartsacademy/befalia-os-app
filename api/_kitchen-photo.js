@@ -38,6 +38,14 @@ export function pollinationsUrl(recipe, seed) {
     + '&model=flux';
 }
 
+export function displayPhoto(recipe) {
+  const r = recipe || {};
+  const cover = String(r.cover || '');
+  if (/^https:\/\//.test(cover)) return cover;
+  if (r.status === 'Archived') return '';
+  return pollinationsUrl(r);
+}
+
 export function needsPhoto(recipe) {
   const r = recipe || {};
   if (r.status === 'Archived') return false;

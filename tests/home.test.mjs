@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   pickReminder, parseMediaUrl, pickFive, pickResurface, parseIcs, mergeAhead,
   cyclePhase, parseHealthPayload, healthAssess, cleanReminder, cleanTopic,
-  condenseTranscript, fiveTakeaways, witaDate,
+  condenseTranscript, fiveTakeaways, witaDate, decodeHtml,
 } from '../api/_home.js';
 import { isHomeRequest } from '../api/notion.js';
 
@@ -104,6 +104,17 @@ t('transcripts stay condensed and takeaways stop at five', () => {
   const long = Array.from({ length: 80 }, (_, i) => 'Sentence ' + i + ' is useful.').join(' ');
   assert.ok(condenseTranscript(long, 120).length <= 120);
   assert.equal(fiveTakeaways(['a', 'b', 'c', 'd', 'e', 'f']).length, 5);
+});
+
+t('youtube titles decode html entities before they are shown', () => {
+  assert.equal(decodeHtml('It&#39;s a dive talk'), "It's a dive talk");
+  assert.equal(decodeHtml('Fish &amp; Chips'), 'Fish & Chips');
+  assert.equal(decodeHtml('A &quot;quoted&quot; title'), 'A "quoted" title');
+  const five = pickFive([
+    { title: 'It&#39;s freediving', url: 'https://www.youtube.com/watch?v=abcdefghijk', why: 'Channel&#39;s pick' },
+  ], []);
+  assert.equal(five[0].title, "It's freediving");
+  assert.equal(five[0].why, "Channel's pick");
 });
 
 t('home requests are recognised and the public files hold no secrets', () => {

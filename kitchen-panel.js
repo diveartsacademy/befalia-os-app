@@ -141,7 +141,7 @@
   function dash() {
     var st = (S.data && S.data.stats) || {};
     var reco = (S.data && S.data.reco) || {};
-    var feat = reco.featured;
+    var feat = liveRecipe(reco.featured);
     return '<div class="k-grid">' +
       cardStat('Recipes saved', st.totalRecipes) + cardStat('Unique cooked', st.uniqueCooked) +
       cardStat('Master recipes', st.perfected) + cardStat('Tried this month', st.triedThisMonth) +
@@ -156,18 +156,59 @@
     return '<div class="k-card"><div class="k-muted">' + esc(label) + '</div><div class="k-stat">' + esc(value == null ? '—' : value) + '</div></div>';
   }
   function https(u) { return /^https:\/\//.test(String(u || '')) ? String(u) : ''; }
+  function liveRecipe(r) {
+    if (!r || !r.id) return r;
+    return recipes().filter(function (x) { return x.id === r.id; })[0] || r;
+  }
+  function photoSrc(r) {
+    return https(r && r.cover) || https(r && r.photoUrl) || '';
+  }
   function recipePhoto(r, extra) {
-    var src = https(r && r.cover);
+    r = liveRecipe(r) || r;
+    var stored = https(r && r.cover);
+    var generated = https(r && r.photoUrl);
+    var src = stored || generated;
     var name = esc((r && r.name) || 'Recipe');
     var letter = String((r && r.name) || 'R').trim().charAt(0).toUpperCase() || 'R';
     var ph = '<div class="k-photo k-photo-ph' + (extra || '') + '" aria-hidden="true">' + esc(letter) + '</div>';
     if (!src) return ph;
+    var poll = !stored && generated ? ' data-poll="1" data-src="' + esc(generated) + '"' : ' src="' + esc(src) + '"';
     return '<div class="k-photo-wrap' + (extra || '') + '">' + ph +
-      '<img class="k-photo' + (extra || '') + '" alt="' + name + '" src="' + esc(src) + '" onload="this.classList.add(\'is-on\');if(this.previousElementSibling)this.previousElementSibling.style.display=\'none\'" onerror="this.remove()">' +
+      '<img class="k-photo' + (extra || '') + '" alt="' + name + '"' + poll + ' onload="this.classList.add(\'is-on\');if(this.previousElementSibling)this.previousElementSibling.style.display=\'none\'" onerror="this.remove()">' +
       '</div>';
   }
   function recipeMini(r) {
+    r = liveRecipe(r) || r;
     return recipePhoto(r) + '<p><b>' + esc(r.name) + '</b></p><p class="k-muted">' + esc(r.status) + ' · ' + esc(r.cuisine || '') + '</p><button class="k-btn" data-act="open" data-id="' + esc(r.id) + '">Open recipe</button>';
+  }
+  function armPhotos() {
+    var root = document.getElementById(ROOT);
+    if (!root) return;
+    var queue = [].slice.call(root.querySelectorAll('img.k-photo[data-poll="1"]'));
+    clearTimeout(S.pollTimer);
+    function retry(img) {
+      queue.unshift(img);
+      S.pollTimer = setTimeout(next, 46000);
+    }
+    function next() {
+      var img = queue.shift();
+      if (!img || !img.getAttribute) return;
+      var url = img.getAttribute('data-src') || '';
+      fetch(url).then(function (r) {
+        var type = String(r.headers.get('content-type') || '');
+        if (r.status === 402 || !r.ok || type.indexOf('image/') !== 0) throw new Error('wait');
+        return r.blob();
+      }).then(function (blob) {
+        if (!blob || String(blob.type || '').indexOf('image/') !== 0) throw new Error('wait');
+        img.onload = function () {
+          img.classList.add('is-on');
+          if (img.previousElementSibling) img.previousElementSibling.style.display = 'none';
+        };
+        img.src = URL.createObjectURL(blob);
+        next();
+      }).catch(function () { retry(img); });
+    }
+    next();
   }
   function fillPhotos() {
     if (S.filling || !S.data || S.data.needsSetup) return;
@@ -212,7 +253,7 @@
       return '<button class="k-chip' + (S.filter === f[0] ? ' on' : '') + '" data-act="filter" data-id="' + f[0] + '">' + f[1] + '</button>';
     }).join('') + '</div><p class="k-muted">' + esc(reco.note || 'Suggestions stay for today until you refresh.') + '</p>' +
       '<div class="k-grid">' + slots.map(function (s) {
-        var r = reco[s[0]];
+        var r = liveRecipe(reco[s[0]]);
         return '<div class="k-card"><div class="k-muted">' + s[1] + '</div>' + (r ? recipeMini(r) + actionRow(r) : '<p class="k-muted">No saved recipe for this slot yet.</p>') + '</div>';
       }).join('') + '</div><button class="k-btn gold" data-act="refresh">Refresh today</button>';
   }
@@ -395,6 +436,7 @@
     else html += settings();
     html += cookView();
     root.innerHTML = html;
+    armPhotos();
   }
 
   function val(name) {

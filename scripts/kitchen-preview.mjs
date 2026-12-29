@@ -12,13 +12,18 @@ import {
   cleanLog, applyStatus, canPromoteToMaster, witaDate, witaStamp, compareVersions,
   lighterVersion, whatCanICook, kaiPortionAdvice, cleanPrefs,
 } from '../api/_kitchen.js';
+import { displayPhoto } from '../api/_kitchen-photo.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const KEY = process.env.OS_KEY || 'preview-key';
 const PORT = Number(process.env.PORT || 4177);
 
+function withPhoto(recipe) {
+  return Object.assign({}, recipe, { photoUrl: displayPhoto(recipe) });
+}
+
 function seedState() {
-  const recipes = seedHumanRecipes().concat(seedKaiRecipes()).map((r) => presentRecipe(r));
+  const recipes = seedHumanRecipes().concat(seedKaiRecipes()).map((r) => withPhoto(presentRecipe(r)));
   const versions = recipes.map((r) => snapshotVersion(r, 'Original recipe', 'original'));
   recipes.forEach((r, i) => { r.currentVersionId = versions[i].id; });
   return {
@@ -33,10 +38,16 @@ let ready = false;
 
 function desk(extra) {
   const today = witaDate();
+  const recipes = state.recipes.map(withPhoto);
   const reco = state.recos.find((r) => r.day === today) || dailyRecommendations(state, today, state.prefs);
+  const byId = {};
+  recipes.forEach((r) => { byId[r.id] = r; });
+  ['featured', 'breakfast', 'lunch', 'dinner', 'snack', 'dessert', 'drink', 'kai'].forEach((key) => {
+    if (reco[key] && reco[key].id && byId[reco[key].id]) reco[key] = byId[reco[key].id];
+  });
   return Object.assign({
     ok: true, ai: false, needsSetup: !ready, today, prefs: state.prefs,
-    recipes: state.recipes, versions: state.versions, logs: state.logs, plans: state.plans,
+    recipes, versions: state.versions, logs: state.logs, plans: state.plans,
     shops: state.shops, pantry: state.pantry, kai: state.kai, kaiLogs: state.kaiLogs,
     reco, purchases: state.purchases, waste: state.waste, stats: dashboardStats(state),
     schedule: { dailyRefreshConfigured: false, note: 'Preview only. Isolated test data.' },

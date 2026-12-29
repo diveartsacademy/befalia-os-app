@@ -90,7 +90,7 @@ Honest limits, so nobody is surprised later:
 
 | From | To | Note |
 |---|---|---|
-| `index.html`, `askClaude()` | `hook.eu1.make.com/3ga58ebevmcuol8c2jjnahrixxeclp1c` | A Make webhook, unauthenticated by design of that platform. Make organisation 7740420 is paused, so this is believed dead, but the URL is still in the page. Anyone reading the page source has it. Worth deleting when the Make exit finishes |
+| `index.html`, `askClaude()` | `/api/notion` with `action: askClaude` | Capture classification no longer posts to Make from the browser. The API route calls the Make webhook server-side. Optional `MAKE_CHIEF_HOOK` overrides the webhook URL. The capture still saves if classification is unavailable |
 
 ## What has actually been tested, and what has not
 
@@ -222,7 +222,7 @@ new `OS_KEY` gate. That is the first thing to check after `OS_KEY` is set in Ver
 - The panel is not its own serverless function. `api/_kitchen-route.js` is called from `/api/notion` when the query or body says `kitchen`. `/api/kitchen` rewrites to `/api/notion?kitchen=1`.
 - Ask My Chef uses `ANTHROPIC_API_KEY` when set. If it is unset, English and Bahasa parsing still run locally. `KITCHEN_DAILY_CAP` defaults to 20.
 - Nutrition estimates use named USDA FoodData Central records. Unknown values stay unknown.
-- Recipe cards show a photo. The first missing photo is generated with Pollinations (`image.pollinations.ai`, no key) from the recipe name and main ingredients, then stored as a Notion file on that recipe. Later loads reuse the stored file. `ensurePhotos` fills one missing recipe per call and respects `KITCHEN_IMAGE_DAILY_CAP` (default 30). `regenPhoto` makes a new image. `uploadPhoto` keeps Befa's own JPEG. If generation is slow or fails, the letter placeholder stays and a later load retries. No generated image is committed to this repo.
+- Recipe cards show a photo on Dashboard Today, Daily, Library and recipe detail. Each recipe payload includes a stable Pollinations `photoUrl`. If no Notion file is stored yet, the browser loads that URL directly. The server still tries to cache the JPEG on the recipe. `ensurePhotos` fills one missing recipe per call and respects `KITCHEN_IMAGE_DAILY_CAP` (default 30). `regenPhoto` makes a new image. `uploadPhoto` keeps Befa's own JPEG. Cache failures are logged as `kitchen-photo` with a reason and recipe id only. No generated image is committed to this repo.
 - Setup and rollback: `docs/kitchen.md`.
 - Tests: `node tests/kitchen.test.mjs`.
 

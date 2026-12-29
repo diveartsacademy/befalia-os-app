@@ -93,6 +93,26 @@ export default async function handler(req, res) {
   const H = { 'Authorization': 'Bearer ' + token, 'Notion-Version': '2022-06-28', 'Content-Type': 'application/json' };
   const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
 
+  if (body.action === 'askClaude') {
+    const prompt = String(body.prompt || body.msg || '').slice(0, 8000);
+    const hook = process.env.MAKE_CHIEF_HOOK || 'https://hook.eu1.make.com/3ga58ebevmcuol8c2jjnahrixxeclp1c';
+    try {
+      const r = await fetch(hook, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sys: "You are Befalia's precise assistant. Follow the instruction in the message exactly. If it asks for JSON, output only valid JSON and nothing else.",
+          msg: prompt,
+        }),
+      });
+      const text = r.ok ? await r.text() : '';
+      res.status(200).json({ ok: true, text: text || '' });
+    } catch (e) {
+      res.status(200).json({ ok: true, text: '' });
+    }
+    return;
+  }
+
   try {
     // ---------- (A) MCP emulation ----------
     if (body.name) {

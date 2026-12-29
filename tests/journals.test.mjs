@@ -63,6 +63,11 @@ t('area load errors offer a Reload button', () => {
   assert.match(html, /scroll-padding-top:196px/);
 });
 
+t('capture classification does not post to Make from the browser', () => {
+  assert.match(html, /action:'askClaude'/);
+  assert.doesNotMatch(html, /askClaude:async function\(prompt\)\{try\{const r=await fetch\('https:\/\/hook\.eu1\.make\.com/);
+});
+
 t('public source holds no OS key or Notion token', () => {
   for (const src of [html, home, kitchen, health, food]) {
     assert.doesNotMatch(src, /ntn_[A-Za-z0-9]/);
