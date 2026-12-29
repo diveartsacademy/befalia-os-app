@@ -3,6 +3,7 @@
     { "source": "/api/social", "destination": "/api/notion?social=1" },
     { "source": "/api/food", "destination": "/api/notion?food=1" },
     { "source": "/api/relate", "destination": "/api/notion?relate=1" },
+    { "source": "/api/chat", "destination": "/api/notion?chat=1" },
     { "source": "/api/kitchen", "destination": "/api/notion?kitchen=1" }
   ],
   "crons": [
