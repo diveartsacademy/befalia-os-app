@@ -25,6 +25,7 @@ import {
 } from './_kitchen.js';
 import { needsPhoto, photoSeed, pollinationsUrl, displayPhoto, isDurablePhoto } from './_kitchen-photo.js';
 import { decodeJpeg } from './_food.js';
+import { notionFetch } from './_notion-fetch.js';
 
 const NOTION = 'https://api.notion.com/v1';
 const DB_VERSION = '2022-06-28';
@@ -33,8 +34,9 @@ const MODEL = 'claude-haiku-4-5-20251001';
 
 let dbCache = null;
 let deskMem = null;
+let photoBusy = false;
 const DESK_FRESH_MS = 45000;
-export function resetDbCache() { dbCache = null; deskMem = null; }
+export function resetDbCache() { dbCache = null; deskMem = null; photoBusy = false; deskRefresh = null; }
 
 function nid(s) { return String(s || '').replace(/-/g, ''); }
 
@@ -94,7 +96,7 @@ async function notion(path, H, opts = {}) {
   for (let attempt = 0; attempt < 3; attempt++) {
     let r;
     try {
-      r = await fetch(NOTION + path, {
+      r = await notionFetch(NOTION + path, {
         method: opts.method || 'GET',
         headers: H,
         body: opts.body ? JSON.stringify(opts.body) : undefined,
@@ -296,6 +298,17 @@ function cachedDesk(entry) {
   return Object.assign({}, entry.payload, { build: buildId(), cached: true });
 }
 
+let deskRefresh = null;
+function refreshDesk(db, H) {
+  if (deskRefresh) return deskRefresh;
+  deskRefresh = loadState(db, H).then(async ({ state }) => {
+    const payload = deskPayload(state, db);
+    await writeDeskCache(db, payload);
+    return payload;
+  }).finally(() => { deskRefresh = null; });
+  return deskRefresh;
+}
+
 async function loadState(db, H, prefs) {
   const rows = db ? await readRows(db, H) : [];
   const state = {
@@ -304,7 +317,7 @@ async function loadState(db, H, prefs) {
     purchases: [], waste: [], undos: [],
   };
   const active = rows.filter((row) => !(row.archived && row.kind !== 'Recipe'));
-  const pages = await mapPool(active, 6, async (row) => {
+  const pages = await mapPool(active, 2, async (row) => {
     const blocks = await readBlocks(row.notionId, H);
     return { body: parseBody(textFromBlocks(blocks)) || {}, blocks };
   });
@@ -465,7 +478,7 @@ async function uploadJpeg(bytes) {
   if (!id) throw fail('Notion did not start the recipe photo upload', 502);
   const form = new FormData();
   form.append('file', new Blob([new Uint8Array(bytes)], { type: 'image/jpeg' }), 'recipe.jpg');
-  const r = await fetch(NOTION + '/file_uploads/' + id + '/send', {
+  const r = await notionFetch(NOTION + '/file_uploads/' + id + '/send', {
     method: 'POST',
     headers: fileHeaders(false),
     body: form,
@@ -719,9 +732,12 @@ export default async function handler(req, res) {
       const started = Date.now();
       if (!q.id) {
         const cached = await readDeskCache(db);
-        if (cached && Date.now() - cached.at < DESK_FRESH_MS) {
+        if (cached && cached.payload) {
           console.log('kitchen-load', Date.now() - started, 'cache');
           send(res, 200, cachedDesk(cached));
+          if (Date.now() - cached.at >= DESK_FRESH_MS) {
+            refreshDesk(db, H).catch((e) => console.log('kitchen-load', 'refresh-failed', String(e && e.message || e).slice(0, 80)));
+          }
           return;
         }
       }
@@ -743,7 +759,7 @@ export default async function handler(req, res) {
     if (typeof body === 'string') { try { body = JSON.parse(body || '{}'); } catch (e) { body = {}; } }
     body = body || {};
     const action = body.action || '';
-    await clearDeskCache();
+    if (action !== 'ensurePhotos') await clearDeskCache();
 
     if (action === 'bootstrap') {
       const db = await resolveDb(H, { create: true });
@@ -754,6 +770,14 @@ export default async function handler(req, res) {
 
     const db = await resolveDb(H, { create: action === 'save' || action === 'prefs' });
     if (!db) throw fail('Open Kitchen setup first so the private database can be created.');
+    if (action === 'ensurePhotos' && photoBusy) {
+      const cached = await readDeskCache(db);
+      if (cached && cached.payload) {
+        send(res, 200, Object.assign(cachedDesk(cached), { photoFilled: false, photoReason: 'busy', retryAfter: 8, photosLeft: (cached.payload.recipes || []).filter((r) => needsPhoto(r)).length }));
+        return;
+      }
+    }
+    if (action === 'ensurePhotos') photoBusy = true;
     let loaded = await loadState(db, H);
     let { rows, state } = loaded;
 
@@ -813,13 +837,16 @@ export default async function handler(req, res) {
         }
       }
       try { loaded = await loadState(db, H); } catch (e) { logPhoto('reload-failed', batch[0]); }
-      send(res, 200, deskPayload(loaded.state, db, {
+      const photoDesk = deskPayload(loaded.state, db, {
         photosLeft: loaded.state.recipes.filter((r) => needsPhoto(r)).length,
         images: imageOn(),
         photoFilled: filled > 0,
         retryAfter: retryAfter || (filled > 0 || reason === 'store-failed' ? 46 : 0),
         photoReason: reason,
-      }));
+      });
+      await writeDeskCache(db, photoDesk);
+      photoBusy = false;
+      send(res, 200, photoDesk);
       return;
     }
 
@@ -1175,6 +1202,7 @@ export default async function handler(req, res) {
 
     send(res, 400, { ok: false, error: 'Unknown action' });
   } catch (e) {
+    photoBusy = false;
     const status = (e && e.status) || 500;
     if (check) { send(res, 200, { ok: false, error: publicError(e) }); return; }
     send(res, status === 200 ? 200 : status, { ok: false, error: publicError(e) });

@@ -10,6 +10,8 @@
 // here on the server, so a tick at 00:30 in Bali never lands on yesterday
 // because a phone clock or a Vercel region said otherwise.
 import { requireKey } from './_auth.js';
+import { notionFetch } from './_notion-fetch.js';
+import { readDeskCache, writeDeskCache, clearDeskCache } from './_desk-cache.js';
 import { loadArchive } from './_archive.js';
 import { logPacks, packCall } from './_todo-pack.js';
 import { todayCounts } from './_todo-today.js';
@@ -164,7 +166,7 @@ export function buildProps(patch, todayWita) {
 }
 
 async function notion(path, H, opts = {}) {
-  const r = await fetch(NOTION + path, { method: opts.method || 'GET', headers: H, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  const r = await notionFetch(NOTION + path, { method: opts.method || 'GET', headers: H, body: opts.body ? JSON.stringify(opts.body) : undefined });
   let d = {};
   try { d = await r.json(); } catch (e) { d = {}; }
   if (!r.ok || d.object === 'error') {
@@ -417,7 +419,20 @@ export default async function handler(req, res) {
 
   try {
     if (body.action === 'ping') { res.status(200).json({ ok: true }); return; }
+    if (body.action !== 'list') await clearDeskCache('tasks-list:' + today, 'tasks-list');
     if (body.action === 'list') {
+      const cacheKey = 'tasks-list:' + today;
+      const cached = await readDeskCache(cacheKey);
+      if (cached && cached.payload) {
+        res.status(200).json(Object.assign({}, cached.payload, { cached: true }));
+        if (Date.now() - cached.at >= 30000) {
+          Promise.all([runDaily(H, today), sectionOptions(H)]).then(([ran, sections]) => writeDeskCache(cacheKey, {
+            today, tz: TZ, complete: ran.complete !== false, sections, areas: AREAS,
+            tasks: ran.pages || [], daily: dailyPayload(ran),
+          }, 'tasks-list')).catch(() => {});
+        }
+        return;
+      }
       // Pack clicks Befa made on the Sea Diva dashboard become done tasks
       // before the list is read, so they show today. Best effort, 4 s at most:
       // the To-Do never waits on or fails because of the Sea Diva database.
@@ -425,10 +440,12 @@ export default async function handler(req, res) {
         try { await Promise.race([logPacks(packCall, today), new Promise((r) => setTimeout(r, 4000))]); } catch (e) { /* the list matters more */ }
       }
       const [ran, sections] = await Promise.all([runDaily(H, today), sectionOptions(H)]);
-      res.status(200).json({
+      const payload = {
         today, tz: TZ, complete: ran.complete !== false, sections, areas: AREAS,
         tasks: ran.pages || [], daily: dailyPayload(ran),
-      });
+      };
+      await writeDeskCache('tasks-list:' + today, payload, 'tasks-list');
+      res.status(200).json(payload);
       return;
     }
     if (body.action === 'daily') {

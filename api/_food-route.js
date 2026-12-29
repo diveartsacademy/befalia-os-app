@@ -25,6 +25,7 @@ import {
   NUTRIENT_PROPS, cleanNutrients, historyView,
 } from './_food.js';
 import { estimateMealPhoto } from './vision.js';
+import { notionFetch } from './_notion-fetch.js';
 
 const NOTION = 'https://api.notion.com/v1';
 // Database reads stay on the version the rest of this app uses.
@@ -59,7 +60,7 @@ function headers(version, json) {
 }
 
 async function notion(path, H, opts = {}) {
-  const r = await fetch(NOTION + path, {
+  const r = await notionFetch(NOTION + path, {
     method: opts.method || 'GET',
     headers: H,
     body: opts.body ? JSON.stringify(opts.body) : undefined,
@@ -152,7 +153,7 @@ async function uploadJpeg(bytes) {
   }
   const form = new FormData();
   form.append('file', new Blob([new Uint8Array(bytes)], { type: 'image/jpeg' }), 'meal.jpg');
-  const r = await fetch(NOTION + '/file_uploads/' + id + '/send', {
+  const r = await notionFetch(NOTION + '/file_uploads/' + id + '/send', {
     method: 'POST',
     headers: headers(FILE_VERSION, false),
     body: form,

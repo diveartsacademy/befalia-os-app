@@ -13,6 +13,7 @@
 //
 // Chat text is never written to the log. AI uses ANTHROPIC_API_KEY.
 import { requireKey } from './_auth.js';
+import { notionFetch } from './_notion-fetch.js';
 import {
   DB_TITLE, RELATE_PAGE, databaseSchema, chooseDb, witaDate, notionUrl,
   decodeUpload, decodeImages, previewParse, parseChat, chatStats, compactTranscript,
@@ -65,7 +66,7 @@ function capLimit() {
 async function notion(path, H, opts = {}) {
   let r;
   try {
-    r = await fetch(NOTION + path, {
+    r = await notionFetch(NOTION + path, {
       method: opts.method || 'GET',
       headers: H,
       body: opts.body ? JSON.stringify(opts.body) : undefined,

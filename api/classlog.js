@@ -46,6 +46,7 @@
 import { requireKey } from './_auth.js';
 import { TASKS_DB, mapPage, witaDate } from './tasks.js';
 import { academy, DRIVE_RE, UUID_RE } from './_academy.js';
+import { notionFetch } from './_notion-fetch.js';
 
 // Two calls to Apps Script can take most of a minute when Google is slow.
 export const config = { maxDuration: 60 };
@@ -129,7 +130,7 @@ export function parseLog(text) {
 }
 
 async function notion(path, H, opts = {}) {
-  const r = await fetch(NOTION + path, { method: opts.method || 'GET', headers: H, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  const r = await notionFetch(NOTION + path, { method: opts.method || 'GET', headers: H, body: opts.body ? JSON.stringify(opts.body) : undefined });
   let d = {};
   try { d = await r.json(); } catch (e) { d = {}; }
   if (!r.ok || d.object === 'error') throw bad('Notion error: ' + ((d && d.message) || ('HTTP ' + r.status)), 502);

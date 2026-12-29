@@ -16,6 +16,8 @@ import {
   healthAssess, counts, SEED_REMINDERS, DEFAULT_TOPICS, fail, cleanText, decodeHtml,
 } from './_home.js';
 import { decodeJpeg } from './_food.js';
+import { notionFetch } from './_notion-fetch.js';
+import { readDeskCache, writeDeskCache, clearDeskCache } from './_desk-cache.js';
 
 const NOTION = 'https://api.notion.com/v1';
 const DB_VERSION = '2022-06-28';
@@ -47,7 +49,7 @@ function headers(version, json) {
 }
 
 async function notion(path, H, opts = {}) {
-  const r = await fetch(NOTION + path, {
+  const r = await notionFetch(NOTION + path, {
     method: opts.method || 'GET',
     headers: H,
     body: opts.body ? JSON.stringify(opts.body) : undefined,
@@ -147,7 +149,7 @@ async function uploadJpeg(bytes, filename) {
   }
   const form = new FormData();
   form.append('file', new Blob([new Uint8Array(bytes)], { type: 'image/jpeg' }), filename || 'photo.jpg');
-  const r = await fetch(NOTION + '/file_uploads/' + id + '/send', {
+  const r = await notionFetch(NOTION + '/file_uploads/' + id + '/send', {
     method: 'POST',
     headers: headers(FILE_VERSION, false),
     body: form,
@@ -695,8 +697,19 @@ export default async function handler(req, res) {
     const H = headers(DB_VERSION, true);
 
     if (req.method === 'GET') {
+      const key = 'home-desk:' + today;
+      const cached = await readDeskCache(key);
+      if (cached && cached.payload) {
+        send(res, 200, Object.assign({}, cached.payload, { cached: true }));
+        if (Date.now() - cached.at >= 45000) {
+          resolveDb(H, { create: true }).then((db) => desk(db, today, { refresh: false })).then((payload) => writeDeskCache(key, payload, 'home-desk')).catch(() => {});
+        }
+        return;
+      }
       const db = await resolveDb(H, { create: true });
-      send(res, 200, await desk(db, today, { refresh: false }));
+      const payload = await desk(db, today, { refresh: false });
+      await writeDeskCache(key, payload, 'home-desk');
+      send(res, 200, payload);
       return;
     }
 
@@ -705,9 +718,20 @@ export default async function handler(req, res) {
     body = body || {};
     const action = body.action || (body.data ? 'health' : 'list');
     const db = await resolveDb(H, { create: true });
+    if (action !== 'list') await clearDeskCache('home-desk:' + today, 'home-desk');
 
     if (action === 'list') {
-      send(res, 200, await desk(db, today, { refresh: !!body.refresh }));
+      const key = 'home-desk:' + today;
+      if (!body.refresh) {
+        const cached = await readDeskCache(key);
+        if (cached && cached.payload) {
+          send(res, 200, Object.assign({}, cached.payload, { cached: true }));
+          return;
+        }
+      }
+      const payload = await desk(db, today, { refresh: !!body.refresh });
+      await writeDeskCache(key, payload, 'home-desk');
+      send(res, 200, payload);
       return;
     }
 

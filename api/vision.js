@@ -13,6 +13,7 @@
 // (optional, defaults to the page created for this).
 
 import { requireKey } from './_auth.js';
+import { notionFetch } from './_notion-fetch.js';
 
 const METER_PAGE = process.env.VISION_METER_PAGE || '3cfeb411ed7a816c9045c52d6648dab3';
 const CAP = Math.max(1, parseInt(process.env.VISION_DAILY_CAP || '40', 10) || 40);
@@ -27,7 +28,7 @@ function todayWITA() {
 }
 
 async function readMeter(token) {
-  const r = await fetch('https://api.notion.com/v1/pages/' + METER_PAGE, { headers: NH(token) });
+  const r = await notionFetch('https://api.notion.com/v1/pages/' + METER_PAGE, { headers: NH(token) });
   if (!r.ok) throw new Error('meter page unreadable (HTTP ' + r.status + ')');
   const d = await r.json();
   const parts = (d.properties && d.properties.title && d.properties.title.title) || [];
@@ -38,7 +39,7 @@ async function readMeter(token) {
 
 async function writeMeter(token, date, used) {
   const title = '⛽ Vision Meter · ' + date + ' · ' + used + ' / ' + CAP;
-  const r = await fetch('https://api.notion.com/v1/pages/' + METER_PAGE, {
+  const r = await notionFetch('https://api.notion.com/v1/pages/' + METER_PAGE, {
     method: 'PATCH', headers: NH(token),
     body: JSON.stringify({ properties: { title: { title: [{ text: { content: title } }] } } })
   });

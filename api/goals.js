@@ -2,6 +2,7 @@
 // database, "Yearly Goals Tracker" under Personal Life, and refuses any page
 // whose parent is a different database. Same OS key gate as every route.
 import { requireKey } from './_auth.js';
+import { notionFetch } from './_notion-fetch.js';
 
 export const GOALS_DB = (process.env.GOALS_DB_ID || '3d9efb14a9e549d3ade5e70d6a8fb4fe').replace(/-/g, '');
 const NOTION = 'https://api.notion.com/v1';
@@ -31,7 +32,7 @@ export function mapGoal(pg) {
 }
 
 async function notion(path, H, opts = {}) {
-  const r = await fetch(NOTION + path, { method: opts.method || 'GET', headers: H, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  const r = await notionFetch(NOTION + path, { method: opts.method || 'GET', headers: H, body: opts.body ? JSON.stringify(opts.body) : undefined });
   let d = {};
   try { d = await r.json(); } catch (e) { d = {}; }
   if (!r.ok || d.object === 'error') {
