@@ -23,9 +23,12 @@ import {
   humanNutritionTotal, kaiNutritionTotal, lighterVersion, emptyKaiProfile, counts,
   STATUSES,
 } from './_kitchen.js';
+import { photoPrompt, needsPhoto } from './_kitchen-photo.js';
+import { decodeJpeg } from './_food.js';
 
 const NOTION = 'https://api.notion.com/v1';
 const DB_VERSION = '2022-06-28';
+const FILE_VERSION = '2026-12-01';
 const MODEL = 'claude-haiku-4-5-20251001';
 
 let dbCache = null;
@@ -57,6 +60,19 @@ function headers(json) {
 }
 
 function aiOn() { return !!process.env.ANTHROPIC_API_KEY; }
+function imageOn() { return !!process.env.OPENAI_API_KEY; }
+
+function fileHeaders(json) {
+  const h = { Authorization: 'Bearer ' + tokenOrThrow(), 'Notion-Version': FILE_VERSION };
+  if (json) h['Content-Type'] = 'application/json';
+  return h;
+}
+
+function imageCap() {
+  const n = parseInt(process.env.KITCHEN_IMAGE_DAILY_CAP || '30', 10);
+  if (!Number.isFinite(n)) return 30;
+  return Math.max(1, Math.min(80, n));
+}
 
 function capLimit() {
   const n = parseInt(process.env.KITCHEN_DAILY_CAP || '20', 10);
@@ -206,7 +222,11 @@ async function loadState(db, H, prefs) {
   for (const row of rows) {
     if (row.archived && row.kind !== 'Recipe') continue;
     const body = await loadBody(row, H);
-    if (row.kind === 'Recipe') state.recipes.push(Object.assign({ notionId: row.notionId }, body));
+    if (row.kind === 'Recipe') {
+      const recipe = Object.assign({ notionId: row.notionId }, body);
+      if (row.photo) recipe.cover = row.photo;
+      state.recipes.push(recipe);
+    }
     else if (row.kind === 'Version') state.versions.push(Object.assign({ notionId: row.notionId, recipeId: body.recipeId || row.recipeId }, body));
     else if (row.kind === 'Log') state.logs.push(Object.assign({ notionId: row.notionId }, body));
     else if (row.kind === 'Plan') state.plans.push(Object.assign({ notionId: row.notionId }, body));
@@ -236,6 +256,7 @@ function deskPayload(state, db, extra) {
   return Object.assign({
     ok: true,
     ai: aiOn(),
+    images: imageOn(),
     needsSetup: !db,
     today,
     prefs: state.prefs,
@@ -310,6 +331,115 @@ async function callModel(system, user) {
   if (!r.ok) throw fail('Ask My Chef could not reach the model. You can still cook from the saved recipes.', 502);
   const text = (((d.content || [])[0] || {}).text) || '';
   return text;
+}
+
+async function ensurePhotoProp(db) {
+  try {
+    const cur = await notion('/databases/' + db, headers(true));
+    if (cur.properties && cur.properties.Photo) return;
+    await notion('/databases/' + db, headers(true), { method: 'PATCH', body: { properties: { Photo: { files: {} } } } });
+  } catch (e) { /* recipe JSON still holds the last cover url */ }
+}
+
+async function uploadJpeg(bytes) {
+  const created = await notion('/file_uploads', fileHeaders(true), {
+    method: 'POST',
+    body: { mode: 'single_part', filename: 'recipe.jpg', content_type: 'image/jpeg' },
+  });
+  const id = created && created.id;
+  if (!id) throw fail('Notion did not start the recipe photo upload', 502);
+  const form = new FormData();
+  form.append('file', new Blob([new Uint8Array(bytes)], { type: 'image/jpeg' }), 'recipe.jpg');
+  const r = await fetch(NOTION + '/file_uploads/' + id + '/send', {
+    method: 'POST',
+    headers: fileHeaders(false),
+    body: form,
+  });
+  let d = {};
+  try { d = await r.json(); } catch (e) { d = {}; }
+  if (!r.ok || d.object === 'error' || d.status !== 'uploaded') throw fail('Notion did not keep the recipe photo', 502);
+  return id;
+}
+
+async function attachPhoto(notionId, uploadId) {
+  await notion('/pages/' + notionId, fileHeaders(true), {
+    method: 'PATCH',
+    body: {
+      properties: {
+        Photo: { type: 'files', files: [{ name: 'recipe.jpg', type: 'file_upload', file_upload: { id: String(uploadId) } }] },
+      },
+    },
+  });
+  const pg = await notion('/pages/' + notionId, fileHeaders(true));
+  const files = (((pg || {}).properties || {}).Photo || {}).files || [];
+  const f = files[0];
+  const url = f && ((f.file && f.file.url) || (f.external && f.external.url)) || '';
+  return /^https:\/\//.test(url) ? url : '';
+}
+
+async function generateJpeg(recipe) {
+  const key = process.env.OPENAI_API_KEY;
+  if (!key) return null;
+  const model = process.env.OPENAI_IMAGE_MODEL || 'dall-e-3';
+  const payload = {
+    model,
+    prompt: photoPrompt(recipe),
+    n: 1,
+    size: '1024x1024',
+  };
+  if (model === 'dall-e-3' || model === 'dall-e-2') payload.response_format = 'b64_json';
+  const r = await fetch('https://api.openai.com/v1/images/generations', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const d = await r.json().catch(() => ({}));
+  const b64 = d && d.data && d.data[0] && (d.data[0].b64_json || '');
+  if (!b64) return null;
+  return Buffer.from(b64, 'base64');
+}
+
+async function reserveImageMeter(db, H, today) {
+  const rows = await readRows(db, H);
+  const meter = rows.find((r) => r.kind === 'Meter' && (r.recipeId === 'image-meter' || r.title === 'image-meter'));
+  let used = 0;
+  if (meter) {
+    const body = await loadBody(meter, H);
+    if (body.day === today) used = Number(body.used) || 0;
+  }
+  if (used >= imageCap()) return { capped: true, used };
+  const next = { day: today, used: used + 1 };
+  await saveKind(db, H, rows, 'Meter', 'image-meter', 'image-meter', next);
+  return { capped: false, used: next.used };
+}
+
+async function saveRecipePhoto(db, H, recipe, bytes, source) {
+  await ensurePhotoProp(db);
+  const uploadId = await uploadJpeg(bytes);
+  const notionId = recipe.notionId;
+  if (!notionId) throw fail('That recipe is not here', 404);
+  const cover = await attachPhoto(notionId, uploadId);
+  const next = Object.assign({}, recipe, {
+    cover: cover || recipe.cover || '',
+    photos: cover ? [cover] : (recipe.photos || []),
+    photoFileId: uploadId,
+    photoSource: source,
+    updated: witaStamp(),
+  });
+  const rows = await readRows(db, H);
+  await saveKind(db, H, rows, 'Recipe', next.id, next.name, next, { status: next.status, audience: next.audience });
+  return next;
+}
+
+async function fillOnePhoto(db, H, recipe, force) {
+  if (!force && !needsPhoto(recipe) && recipe.cover) return { recipe, skipped: true };
+  if (!imageOn()) return { recipe, skipped: true, reason: 'no-key' };
+  const meter = await reserveImageMeter(db, H, witaDate());
+  if (meter.capped) return { recipe, skipped: true, reason: 'capped' };
+  const bytes = await generateJpeg(recipe);
+  if (!bytes) return { recipe, skipped: true, reason: 'generate-failed' };
+  const saved = await saveRecipePhoto(db, H, recipe, bytes, 'ai');
+  return { recipe: saved, skipped: false };
 }
 
 async function reserveMeter(db, H, today) {
@@ -407,7 +537,47 @@ export default async function handler(req, res) {
       }
       await saveKind(db, H, rows, 'Recipe', id, next.name, next, { status: next.status, audience: next.audience });
       loaded = await loadState(db, H);
-      send(res, 200, deskPayload(loaded.state, db, { recipe: loaded.state.recipes.find((r) => r.id === id) }));
+      let saved = loaded.state.recipes.find((r) => r.id === id);
+      if (saved && needsPhoto(saved) && imageOn()) {
+        try { await fillOnePhoto(db, H, saved, false); } catch (e) { /* placeholder stays */ }
+        loaded = await loadState(db, H);
+        saved = loaded.state.recipes.find((r) => r.id === id);
+      }
+      send(res, 200, deskPayload(loaded.state, db, { recipe: saved }));
+      return;
+    }
+
+    if (action === 'ensurePhotos') {
+      const missing = state.recipes.filter((r) => needsPhoto(r));
+      const batch = missing.slice(0, 2);
+      for (const recipe of batch) {
+        try { await fillOnePhoto(db, H, recipe, false); } catch (e) { /* keep going */ }
+      }
+      loaded = await loadState(db, H);
+      send(res, 200, deskPayload(loaded.state, db, {
+        photosLeft: loaded.state.recipes.filter((r) => needsPhoto(r)).length,
+        images: imageOn(),
+      }));
+      return;
+    }
+
+    if (action === 'regenPhoto') {
+      const recipe = state.recipes.find((r) => r.id === body.id);
+      if (!recipe) throw fail('That recipe is not here', 404);
+      if (!imageOn()) throw fail('OPENAI_API_KEY is not set in Vercel, so a new photo cannot be generated.');
+      await fillOnePhoto(db, H, recipe, true);
+      loaded = await loadState(db, H);
+      send(res, 200, deskPayload(loaded.state, db, { recipe: loaded.state.recipes.find((r) => r.id === recipe.id) }));
+      return;
+    }
+
+    if (action === 'uploadPhoto') {
+      const recipe = state.recipes.find((r) => r.id === body.id);
+      if (!recipe) throw fail('That recipe is not here', 404);
+      const bytes = decodeJpeg(body.photo);
+      await saveRecipePhoto(db, H, recipe, bytes, 'upload');
+      loaded = await loadState(db, H);
+      send(res, 200, deskPayload(loaded.state, db, { recipe: loaded.state.recipes.find((r) => r.id === recipe.id) }));
       return;
     }
 
