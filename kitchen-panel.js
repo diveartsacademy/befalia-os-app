@@ -54,10 +54,14 @@
       '.k-cook h2{font-size:28px;line-height:1.25;font-family:var(--serif)}',
       '.k-cook .k-btn{min-height:52px;font-size:16px}',
       '.k-list .k-card{display:flex;justify-content:space-between;gap:12px;align-items:center}',
+      '.k-photo-wrap{position:relative;display:block;width:100%;height:168px;margin:0 0 12px}',
       '.k-photo{display:block;width:100%;height:168px;object-fit:cover;border-radius:14px;margin:0 0 12px;background:linear-gradient(160deg,#3a2a1c,#1a2830)}',
+      '.k-photo-wrap .k-photo-ph{width:100%;height:100%;margin:0}',
+      '.k-photo-wrap img.k-photo{position:absolute;inset:0;margin:0;opacity:0}',
+      '.k-photo-wrap img.k-photo.is-on{opacity:1}',
       '.k-photo-ph{display:flex;align-items:center;justify-content:center;color:#f3e6c4;font-family:var(--serif);font-size:42px}',
-      '.k-list .k-photo{width:88px;height:88px;margin:0;flex:none}',
-      '.k-detail-photo{height:240px}',
+      '.k-list .k-photo,.k-list .k-photo-wrap{width:88px;height:88px;margin:0;flex:none}',
+      '.k-detail-photo,.k-photo-wrap.k-detail-photo{height:240px}',
       '@media(max-width:720px){.k-grid{grid-template-columns:1fr}.k-nav{top:168px}}'
     ].join('');
     document.head.appendChild(s);
@@ -155,16 +159,18 @@
   function recipePhoto(r, extra) {
     var src = https(r && r.cover);
     var name = esc((r && r.name) || 'Recipe');
-    if (src) return '<img class="k-photo' + (extra || '') + '" alt="' + name + '" src="' + esc(src) + '">';
     var letter = String((r && r.name) || 'R').trim().charAt(0).toUpperCase() || 'R';
-    return '<div class="k-photo k-photo-ph' + (extra || '') + '" aria-hidden="true">' + esc(letter) + '</div>';
+    var ph = '<div class="k-photo k-photo-ph' + (extra || '') + '" aria-hidden="true">' + esc(letter) + '</div>';
+    if (!src) return ph;
+    return '<div class="k-photo-wrap' + (extra || '') + '">' + ph +
+      '<img class="k-photo' + (extra || '') + '" alt="' + name + '" src="' + esc(src) + '" onload="this.classList.add(\'is-on\');if(this.previousElementSibling)this.previousElementSibling.style.display=\'none\'" onerror="this.remove()">' +
+      '</div>';
   }
   function recipeMini(r) {
     return recipePhoto(r) + '<p><b>' + esc(r.name) + '</b></p><p class="k-muted">' + esc(r.status) + ' · ' + esc(r.cuisine || '') + '</p><button class="k-btn" data-act="open" data-id="' + esc(r.id) + '">Open recipe</button>';
   }
   function fillPhotos() {
     if (S.filling || !S.data || S.data.needsSetup) return;
-    if (S.data.images === false) return;
     var missing = recipes().filter(function (r) { return r.status !== 'Archived' && !https(r.cover); });
     if (!missing.length) return;
     S.filling = true;
@@ -172,7 +178,12 @@
       S.filling = false;
       if (d.recipes) S.data = d;
       draw();
-      if ((d.photosLeft || 0) > 0 && d.images !== false) fillPhotos();
+      if ((d.photosLeft || 0) <= 0) return;
+      if (d.photoFilled || d.retryAfter) {
+        var wait = Math.max(1, Number(d.retryAfter) || 46) * 1000;
+        clearTimeout(S.photoTimer);
+        S.photoTimer = setTimeout(fillPhotos, wait);
+      }
     }).catch(function () { S.filling = false; });
   }
   function resizePhoto(file) {

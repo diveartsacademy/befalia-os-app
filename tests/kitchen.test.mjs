@@ -7,6 +7,10 @@ process.env.OS_KEY = 'os-key';
 process.env.NOTION_TOKEN = 'notion-token-test';
 process.env.KITCHEN_DB_ID = 'dddddddddddddddddddddddddddddddd';
 delete process.env.ANTHROPIC_API_KEY;
+delete process.env.OPENAI_API_KEY;
+
+const TINY_JPEG = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==', 'base64');
+let pollFail = false;
 
 const kitchen = await import('../api/_kitchen.js');
 const { default: handler, resetDbCache } = await import('../api/_kitchen-route.js');
@@ -24,10 +28,29 @@ const pageOf = (id, props) => ({
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   const method = init.method || 'GET';
-  const body = init.body ? JSON.parse(init.body) : null;
+  let body = null;
+  if (typeof init.body === 'string') {
+    try { body = JSON.parse(init.body); } catch (e) { body = init.body; }
+  }
   calls.push({ u, method, body });
   if (u.includes('api.anthropic.com')) {
     return new Response(JSON.stringify({ content: [{ text: 'Try 10 ml less milk next time. This is a suggestion, not a cooked result.' }] }), { status: 200 });
+  }
+  if (u.includes('image.pollinations.ai')) {
+    if (pollFail) return new Response(JSON.stringify({ error: 'busy' }), { status: 503, headers: { 'content-type': 'application/json' } });
+    return new Response(TINY_JPEG, { status: 200, headers: { 'content-type': 'image/jpeg' } });
+  }
+  if (u.endsWith('/file_uploads') && method === 'POST') {
+    return new Response(JSON.stringify({ id: 'upload-1', status: 'pending' }), { status: 200 });
+  }
+  if (u.includes('/file_uploads/') && u.endsWith('/send') && method === 'POST') {
+    return new Response(JSON.stringify({ id: 'upload-1', status: 'uploaded' }), { status: 200 });
+  }
+  if (u.includes('/databases/') && !u.endsWith('/query') && method === 'GET') {
+    return new Response(JSON.stringify({ id: DB, object: 'database', properties: { Photo: { files: {} } } }), { status: 200 });
+  }
+  if (u.includes('/databases/') && !u.endsWith('/query') && method === 'PATCH') {
+    return new Response(JSON.stringify({ id: DB, object: 'database', properties: { Photo: { files: {} } } }), { status: 200 });
   }
   if (u.endsWith('/databases') && method === 'POST') {
     createdDb += 1;
@@ -76,7 +99,14 @@ globalThis.fetch = async (url, init = {}) => {
   if (pageGet && method === 'PATCH') {
     const pg = pages.find((p) => p.id === pageGet[1]);
     if (!pg) return new Response(JSON.stringify({ object: 'error', code: 'object_not_found' }), { status: 404 });
-    Object.assign(pg.properties, JSON.parse(JSON.stringify(body.properties)));
+    const props = JSON.parse(JSON.stringify(body.properties || {}));
+    if (props.Photo && props.Photo.files) {
+      props.Photo.files = props.Photo.files.map((f) => {
+        if (f.type === 'external' && f.external && f.external.url) return f;
+        return { type: 'file', name: f.name || 'recipe.jpg', file: { url: 'https://cdn.example/recipe.jpg' } };
+      });
+    }
+    Object.assign(pg.properties, props);
     return new Response(JSON.stringify(pg), { status: 200 });
   }
   if (u.includes('/blocks/' + kitchen.KITCHEN_PAGE + '/children')) {
@@ -91,11 +121,13 @@ const run = async (method, body, key = 'os-key', query) => {
   return res;
 };
 const reset = () => {
-  pages = []; blocks = {}; calls = []; createdDb = 0;
+  pages = []; blocks = {}; calls = []; createdDb = 0; pollFail = false;
+  delete process.env.KITCHEN_IMAGE_DAILY_CAP;
   process.env.KITCHEN_DB_ID = DB;
   process.env.NOTION_TOKEN = 'notion-token-test';
   process.env.OS_KEY = 'os-key';
   delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.OPENAI_API_KEY;
   resetDbCache();
 };
 
@@ -248,10 +280,58 @@ await t('recipe photo prompts match the dish and missing covers are detected', a
   const prompt = photo.photoPrompt(recipe);
   assert.match(prompt, /Tahu Pakcoy/);
   assert.match(prompt, /tofu/);
-  assert.match(prompt, /No text/);
+  assert.match(prompt, /no text/i);
   assert.equal(photo.needsPhoto({ name: 'Soup', cover: '' }), true);
   assert.equal(photo.needsPhoto({ name: 'Soup', cover: 'https://cdn.example/soup.jpg' }), false);
   assert.equal(photo.needsPhoto({ name: 'Soup', cover: '', status: 'Archived' }), false);
+  const url = photo.pollinationsUrl(recipe);
+  assert.match(url, /^https:\/\/image\.pollinations\.ai\/prompt\//);
+  assert.match(url, /width=768/);
+  assert.match(url, /height=768/);
+  assert.match(url, /nologo=true/);
+  assert.match(url, /model=flux/);
+  assert.match(url, new RegExp('seed=' + photo.photoSeed(recipe)));
+  assert.equal(photo.pollinationsUrl(recipe), url);
+  assert.notEqual(photo.photoSeed(recipe), photo.photoSeed(Object.assign({}, recipe, { photoRev: 1 })));
+});
+
+await t('missing recipe photos generate through Pollinations without an OpenAI key', async () => {
+  reset();
+  await run('POST', { kitchen: true, action: 'bootstrap' });
+  const before = await run('GET');
+  assert.equal(before.j.images, true);
+  assert.ok(before.j.recipes.every((r) => !r.cover));
+  const filled = await run('POST', { kitchen: true, action: 'ensurePhotos' });
+  assert.equal(filled.s, 200, JSON.stringify(filled.j));
+  assert.equal(filled.j.photoFilled, true);
+  assert.ok(filled.j.recipes.some((r) => /^https:\/\//.test(r.cover || '')));
+  assert.ok(calls.some((c) => String(c.u).includes('image.pollinations.ai')));
+  assert.equal(calls.some((c) => String(c.u).includes('api.openai.com')), false);
+  const again = await run('GET');
+  const covered = again.j.recipes.filter((r) => /^https:\/\//.test(r.cover || ''));
+  assert.equal(covered.length, 1);
+  const pollCalls = calls.filter((c) => String(c.u).includes('image.pollinations.ai')).length;
+  const second = await run('POST', { kitchen: true, action: 'ensurePhotos' });
+  assert.equal(second.j.photoFilled, true);
+  assert.equal(calls.filter((c) => String(c.u).includes('image.pollinations.ai')).length, pollCalls + 1);
+});
+
+await t('failed photo generation keeps the placeholder and does not spend the daily cap', async () => {
+  reset();
+  await run('POST', { kitchen: true, action: 'bootstrap' });
+  pollFail = true;
+  const filled = await run('POST', { kitchen: true, action: 'ensurePhotos' });
+  assert.equal(filled.s, 200, JSON.stringify(filled.j));
+  assert.equal(filled.j.photoFilled, false);
+  assert.ok(filled.j.recipes.every((r) => !r.cover));
+  pollFail = false;
+  process.env.KITCHEN_IMAGE_DAILY_CAP = '1';
+  const first = await run('POST', { kitchen: true, action: 'ensurePhotos' });
+  assert.equal(first.j.photoFilled, true);
+  const capped = await run('POST', { kitchen: true, action: 'ensurePhotos' });
+  assert.equal(capped.j.photoFilled, false);
+  assert.equal(capped.j.photoReason, 'capped');
+  assert.equal(capped.j.recipes.filter((r) => /^https:\/\//.test(r.cover || '')).length, 1);
 });
 
 await t('17 kitchen panel exposes the main areas and cooking controls', async () => {
@@ -261,6 +341,8 @@ await t('17 kitchen panel exposes the main areas and cooking controls', async ()
   assert.match(src, /regenPhoto/);
   assert.match(src, /uploadPhoto/);
   assert.match(src, /k-photo/);
+  assert.match(src, /onerror/);
+  assert.match(src, /k-photo-ph/);
   ['Dashboard', 'Daily', 'Library', 'Master', 'Experiments', 'Planner', 'Shopping', 'Pantry', 'Nutrition', 'Kai', 'History', 'Settings'].forEach((label) => {
     assert.match(src, new RegExp(label));
   });

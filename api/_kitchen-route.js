@@ -23,7 +23,7 @@ import {
   humanNutritionTotal, kaiNutritionTotal, lighterVersion, emptyKaiProfile, counts,
   STATUSES,
 } from './_kitchen.js';
-import { photoPrompt, needsPhoto } from './_kitchen-photo.js';
+import { needsPhoto, photoSeed, pollinationsUrl } from './_kitchen-photo.js';
 import { decodeJpeg } from './_food.js';
 
 const NOTION = 'https://api.notion.com/v1';
@@ -60,7 +60,8 @@ function headers(json) {
 }
 
 function aiOn() { return !!process.env.ANTHROPIC_API_KEY; }
-function imageOn() { return !!process.env.OPENAI_API_KEY; }
+// Pollinations is the default photo provider and needs no key.
+function imageOn() { return true; }
 
 function fileHeaders(json) {
   const h = { Authorization: 'Bearer ' + tokenOrThrow(), 'Notion-Version': FILE_VERSION };
@@ -377,49 +378,62 @@ async function attachPhoto(notionId, uploadId) {
   return /^https:\/\//.test(url) ? url : '';
 }
 
-async function generateJpeg(recipe) {
-  const key = process.env.OPENAI_API_KEY;
-  if (!key) return null;
-  const model = process.env.OPENAI_IMAGE_MODEL || 'dall-e-3';
-  const payload = {
-    model,
-    prompt: photoPrompt(recipe),
-    n: 1,
-    size: '1024x1024',
-  };
-  if (model === 'dall-e-3' || model === 'dall-e-2') payload.response_format = 'b64_json';
-  const r = await fetch('https://api.openai.com/v1/images/generations', {
-    method: 'POST',
-    headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  const d = await r.json().catch(() => ({}));
-  const b64 = d && d.data && d.data[0] && (d.data[0].b64_json || '');
-  if (!b64) return null;
-  return Buffer.from(b64, 'base64');
+function jpegBytes(buf) {
+  return buf && buf.length >= 32 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
 }
 
-async function reserveImageMeter(db, H, today) {
-  const rows = await readRows(db, H);
-  const meter = rows.find((r) => r.kind === 'Meter' && (r.recipeId === 'image-meter' || r.title === 'image-meter'));
-  let used = 0;
-  if (meter) {
-    const body = await loadBody(meter, H);
-    if (body.day === today) used = Number(body.used) || 0;
+async function generatePollinationsJpeg(recipe) {
+  const url = pollinationsUrl(recipe, photoSeed(recipe));
+  let r;
+  try {
+    r = await fetch(url, {
+      headers: { Accept: 'image/jpeg' },
+      signal: AbortSignal.timeout(45000),
+    });
+  } catch (e) {
+    return { ok: false, reason: 'generate-failed' };
   }
-  if (used >= imageCap()) return { capped: true, used };
-  const next = { day: today, used: used + 1 };
-  await saveKind(db, H, rows, 'Meter', 'image-meter', 'image-meter', next);
-  return { capped: false, used: next.used };
+  if (r.status === 402) {
+    const wait = parseInt(r.headers.get('retry-after') || '45', 10);
+    return { ok: false, reason: 'rate-limited', retryAfter: Number.isFinite(wait) ? Math.max(1, wait) : 45 };
+  }
+  if (!r.ok) return { ok: false, reason: 'generate-failed' };
+  const type = String(r.headers.get('content-type') || '');
+  if (type && type.indexOf('image/') !== 0 && type.indexOf('application/octet-stream') !== 0) {
+    return { ok: false, reason: 'generate-failed' };
+  }
+  const buf = Buffer.from(await r.arrayBuffer());
+  if (!jpegBytes(buf) || buf.length > 2500000) return { ok: false, reason: 'generate-failed' };
+  return { ok: true, bytes: buf, source: 'pollinations', url };
 }
 
-async function saveRecipePhoto(db, H, recipe, bytes, source) {
+async function generateJpeg(recipe) {
+  return generatePollinationsJpeg(recipe);
+}
+
+async function attachExternalPhoto(notionId, url) {
+  await notion('/pages/' + notionId, fileHeaders(true), {
+    method: 'PATCH',
+    body: {
+      properties: {
+        Photo: { type: 'files', files: [{ name: 'recipe.jpg', type: 'external', external: { url: String(url) } }] },
+      },
+    },
+  });
+  const pg = await notion('/pages/' + notionId, fileHeaders(true));
+  const files = (((pg || {}).properties || {}).Photo || {}).files || [];
+  const f = files[0];
+  const href = f && ((f.file && f.file.url) || (f.external && f.external.url)) || '';
+  return /^https:\/\//.test(href) ? href : '';
+}
+
+async function saveRecipePhoto(db, H, recipe, bytes, source, extra) {
   await ensurePhotoProp(db);
   const uploadId = await uploadJpeg(bytes);
   const notionId = recipe.notionId;
   if (!notionId) throw fail('That recipe is not here', 404);
   const cover = await attachPhoto(notionId, uploadId);
-  const next = Object.assign({}, recipe, {
+  const next = Object.assign({}, recipe, extra || {}, {
     cover: cover || recipe.cover || '',
     photos: cover ? [cover] : (recipe.photos || []),
     photoFileId: uploadId,
@@ -431,14 +445,79 @@ async function saveRecipePhoto(db, H, recipe, bytes, source) {
   return next;
 }
 
+async function saveRecipePhotoUrl(db, H, recipe, url, source, extra) {
+  await ensurePhotoProp(db);
+  const notionId = recipe.notionId;
+  if (!notionId) throw fail('That recipe is not here', 404);
+  const cover = await attachExternalPhoto(notionId, url);
+  const next = Object.assign({}, recipe, extra || {}, {
+    cover: cover || url,
+    photos: [cover || url],
+    photoSource: source,
+    photoUrl: url,
+    updated: witaStamp(),
+  });
+  const rows = await readRows(db, H);
+  await saveKind(db, H, rows, 'Recipe', next.id, next.name, next, { status: next.status, audience: next.audience });
+  return next;
+}
+
+async function peekImageMeter(db, H, today) {
+  const rows = await readRows(db, H);
+  const meter = rows.find((r) => r.kind === 'Meter' && (r.recipeId === 'image-meter' || r.title === 'image-meter'));
+  let used = 0;
+  if (meter) {
+    const body = await loadBody(meter, H);
+    if (body.day === today) used = Number(body.used) || 0;
+  }
+  return { capped: used >= imageCap(), used, rows };
+}
+
+async function bumpImageMeter(db, H, today, rows, used) {
+  const next = { day: today, used: used + 1 };
+  await saveKind(db, H, rows, 'Meter', 'image-meter', 'image-meter', next);
+  return next.used;
+}
+
 async function fillOnePhoto(db, H, recipe, force) {
   if (!force && !needsPhoto(recipe) && recipe.cover) return { recipe, skipped: true };
-  if (!imageOn()) return { recipe, skipped: true, reason: 'no-key' };
-  const meter = await reserveImageMeter(db, H, witaDate());
+  const today = witaDate();
+  const meter = await peekImageMeter(db, H, today);
   if (meter.capped) return { recipe, skipped: true, reason: 'capped' };
-  const bytes = await generateJpeg(recipe);
-  if (!bytes) return { recipe, skipped: true, reason: 'generate-failed' };
-  const saved = await saveRecipePhoto(db, H, recipe, bytes, 'ai');
+  const target = force
+    ? Object.assign({}, recipe, { photoRev: (Number(recipe.photoRev) || 0) + 1 })
+    : recipe;
+  const generated = await generateJpeg(target);
+  if (!generated || !generated.ok) {
+    return {
+      recipe,
+      skipped: true,
+      reason: (generated && generated.reason) || 'generate-failed',
+      retryAfter: generated && generated.retryAfter,
+    };
+  }
+  let saved;
+  try {
+    saved = await saveRecipePhoto(db, H, target, generated.bytes, generated.source || 'pollinations', {
+      photoRev: target.photoRev || 0,
+      photoSeed: photoSeed(target),
+      photoUrl: generated.url || '',
+    });
+  } catch (e) {
+    if (generated.url) {
+      try {
+        saved = await saveRecipePhotoUrl(db, H, target, generated.url, generated.source || 'pollinations', {
+          photoRev: target.photoRev || 0,
+          photoSeed: photoSeed(target),
+        });
+      } catch (e2) {
+        return { recipe, skipped: true, reason: 'store-failed' };
+      }
+    } else {
+      return { recipe, skipped: true, reason: 'store-failed' };
+    }
+  }
+  await bumpImageMeter(db, H, today, meter.rows, meter.used);
   return { recipe: saved, skipped: false };
 }
 
@@ -538,7 +617,7 @@ export default async function handler(req, res) {
       await saveKind(db, H, rows, 'Recipe', id, next.name, next, { status: next.status, audience: next.audience });
       loaded = await loadState(db, H);
       let saved = loaded.state.recipes.find((r) => r.id === id);
-      if (saved && needsPhoto(saved) && imageOn()) {
+      if (saved && needsPhoto(saved)) {
         try { await fillOnePhoto(db, H, saved, false); } catch (e) { /* placeholder stays */ }
         loaded = await loadState(db, H);
         saved = loaded.state.recipes.find((r) => r.id === id);
@@ -549,14 +628,28 @@ export default async function handler(req, res) {
 
     if (action === 'ensurePhotos') {
       const missing = state.recipes.filter((r) => needsPhoto(r));
-      const batch = missing.slice(0, 2);
+      // Pollinations free classic route allows about one new image per 45s.
+      const batch = missing.slice(0, 1);
+      let filled = 0;
+      let retryAfter = 0;
+      let reason = '';
       for (const recipe of batch) {
-        try { await fillOnePhoto(db, H, recipe, false); } catch (e) { /* keep going */ }
+        try {
+          const result = await fillOnePhoto(db, H, recipe, false);
+          if (!result.skipped) filled += 1;
+          else {
+            reason = result.reason || '';
+            if (result.retryAfter) retryAfter = result.retryAfter;
+          }
+        } catch (e) { reason = 'generate-failed'; }
       }
       loaded = await loadState(db, H);
       send(res, 200, deskPayload(loaded.state, db, {
         photosLeft: loaded.state.recipes.filter((r) => needsPhoto(r)).length,
         images: imageOn(),
+        photoFilled: filled > 0,
+        retryAfter: retryAfter || (filled > 0 ? 46 : 0),
+        photoReason: reason,
       }));
       return;
     }
@@ -564,8 +657,10 @@ export default async function handler(req, res) {
     if (action === 'regenPhoto') {
       const recipe = state.recipes.find((r) => r.id === body.id);
       if (!recipe) throw fail('That recipe is not here', 404);
-      if (!imageOn()) throw fail('OPENAI_API_KEY is not set in Vercel, so a new photo cannot be generated.');
-      await fillOnePhoto(db, H, recipe, true);
+      const result = await fillOnePhoto(db, H, recipe, true);
+      if (result.skipped && result.reason === 'capped') throw fail('Today’s recipe photo limit is reached. Try again tomorrow.');
+      if (result.skipped && result.reason === 'rate-limited') throw fail('A new photo is waiting on the free image service. Try again in a minute.');
+      if (result.skipped) throw fail('A new photo could not be generated. The letter placeholder stays until the next try.');
       loaded = await loadState(db, H);
       send(res, 200, deskPayload(loaded.state, db, { recipe: loaded.state.recipes.find((r) => r.id === recipe.id) }));
       return;
