@@ -259,9 +259,11 @@ await t('18 existing Personal OS routes stay wired', async () => {
   assert.match(notion, /isFoodRequest/);
   assert.match(notion, /isRelateRequest/);
   assert.match(notion, /isKitchenRequest/);
+  assert.match(notion, /isChatRequest/);
   assert.match(html, /tab-health/);
   assert.match(html, /tab-kitchen/);
   assert.match(html, /relate-panel/);
+  assert.match(html, /chat-panel/);
   assert.match(html, /food-panel/);
 });
 

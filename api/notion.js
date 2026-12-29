@@ -7,11 +7,14 @@ import socialHandler from './_social-route.js';
 import foodHandler from './_food-route.js';
 import relateHandler from './_relate-route.js';
 import kitchenHandler from './_kitchen-route.js';
+import chatHandler from './_chat-route.js';
 
-// The personal social desk, the food log, Relationship Problem Solver and
-// Kitchen share this function. Hobby allows 12 functions and this app is
-// already at 12, so /api/social, /api/food, /api/relate and /api/kitchen
-// are rewrites to here.
+export const config = { maxDuration: 60 };
+
+// The personal social desk, the food log, Relationship Problem Solver,
+// Chat Report and Kitchen share this function. Hobby allows 12 functions
+// and this app is already at 12, so /api/social, /api/food, /api/relate,
+// /api/chat and /api/kitchen are rewrites to here.
 export function isSocialRequest(req) {
   const q = (req && req.query) || {};
   if (q.social === '1' || q.social === 1 || q.social === true) return true;
@@ -42,6 +45,16 @@ export function isKitchenRequest(req) {
   return !!(body && body.kitchen === true);
 }
 
+export function isChatRequest(req) {
+  const q = (req && req.query) || {};
+  if (q.chat === '1' || q.chat === 1 || q.chat === true) return true;
+  const url = String((req && req.url) || '');
+  if (url.indexOf('/api/chat') !== -1 || url.indexOf('chat=1') !== -1) return true;
+  let body = req && req.body;
+  if (typeof body === 'string') { try { body = JSON.parse(body || '{}'); } catch (e) { body = null; } }
+  return !!(body && body.chat === true);
+}
+
 export function isFoodRequest(req) {
   const q = (req && req.query) || {};
   if (q.food === '1' || q.food === 1 || q.food === true) return true;
@@ -56,6 +69,7 @@ export default async function handler(req, res) {
   if (isSocialRequest(req)) return socialHandler(req, res);
   if (isFoodRequest(req)) return foodHandler(req, res);
   if (isRelateRequest(req)) return relateHandler(req, res);
+  if (isChatRequest(req)) return chatHandler(req, res);
   if (isKitchenRequest(req)) return kitchenHandler(req, res);
   if (req.method !== 'POST') { res.status(405).json({ error: 'POST only' }); return; }
   // This route holds the Notion token for the whole personal OS. Unauthenticated
