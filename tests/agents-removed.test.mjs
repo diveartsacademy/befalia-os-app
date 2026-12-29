@@ -15,7 +15,7 @@ assert.match(html, /id="tab-social"/);
 assert.match(html, /id="tab-kitchen"/);
 assert.match(html, /id="tab-business"/);
 assert.match(html, /id="tab-finance"/);
-assert.match(sw, /befalia-os-v64/);
+assert.match(sw, /befalia-os-v66/);
 assert.equal(sw.includes('agent'), false);
 
 console.log('agents tab removed');

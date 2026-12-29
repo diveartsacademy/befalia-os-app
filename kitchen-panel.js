@@ -83,13 +83,43 @@
       });
   }
 
+  function readDesk() {
+    try {
+      var d = JSON.parse(localStorage.getItem('plos_kitchen_desk') || 'null');
+      return d && d.ok && Array.isArray(d.recipes) ? d : null;
+    } catch (e) { return null; }
+  }
+  function writeDesk(d) {
+    try { if (d && d.ok && Array.isArray(d.recipes)) localStorage.setItem('plos_kitchen_desk', JSON.stringify(d)); } catch (e) { /* quota or private mode */ }
+  }
+  function savedArea() {
+    var ids = AREAS.map(function (a) { return a[0]; });
+    try {
+      var hash = String(window.location.hash || '').replace(/^#/, '').split('/');
+      if (hash[0] === 'kitchen' && ids.indexOf(hash[1]) !== -1) return hash[1];
+      var stored = localStorage.getItem('plos_kitchen_area') || '';
+      if (ids.indexOf(stored) !== -1) return stored;
+    } catch (e) { /* storage blocked */ }
+    return 'dash';
+  }
+  function rememberArea() {
+    try { localStorage.setItem('plos_kitchen_area', S.area); } catch (e) { /* storage blocked */ }
+    try { window.history.replaceState(null, '', '#kitchen' + (S.area && S.area !== 'dash' ? '/' + S.area : '')); } catch (e) { /* file preview */ }
+  }
+  function applyDesk(d) {
+    S.data = d; S.err = ''; S.loading = false;
+    var build = document.getElementById('build-id');
+    if (build && d.build) build.textContent = 'Build ' + d.build;
+    draw(); fillPhotos();
+  }
+
   function load() {
-    S.loading = true; draw();
+    var cached = readDesk();
+    if (cached) applyDesk(cached);
+    else { S.loading = true; draw(); }
     return api('GET').then(function (d) {
-      S.data = d; S.err = ''; S.loading = false;
-      var build = document.getElementById('build-id');
-      if (build && d.build) build.textContent = 'Build ' + d.build;
-      draw(); fillPhotos();
+      writeDesk(d);
+      applyDesk(d);
     })
       .catch(function (e) { S.err = e.message; S.loading = false; draw(); });
   }
@@ -97,7 +127,7 @@
   function act(body) {
     S.saving = true; draw();
     return api('POST', body).then(function (d) {
-      if (d.recipes) S.data = d;
+      if (d.recipes) { S.data = d; writeDesk(d); }
       S.msg = d.message || 'Saved.';
       S.saving = false;
       if (d.shop) S.data.shops = d.shops || S.data.shops;
@@ -248,7 +278,7 @@
     S.filling = true;
     api('POST', { kitchen: true, action: 'ensurePhotos' }).then(function (d) {
       S.filling = false;
-      if (d.recipes) S.data = d;
+      if (d.recipes) { S.data = d; writeDesk(d); }
       draw();
       if ((d.photosLeft || 0) <= 0) return;
       if (d.photoReason === 'capped') return;
@@ -483,7 +513,7 @@
     if (!b) return;
     var actName = b.getAttribute('data-act');
     var id = b.getAttribute('data-id');
-    if (actName === 'area') { S.area = id; S.recipeId = ''; draw(); }
+    if (actName === 'area') { S.area = id; S.recipeId = ''; rememberArea(); draw(); }
     else if (actName === 'setup') act({ action: 'bootstrap' });
     else if (actName === 'reload') load();
     else if (actName === 'open') { S.recipeId = id; S.servings = 0; draw(); }
@@ -538,7 +568,7 @@
     }
     else if (actName === 'less') api('POST', { kitchen: true, action: 'lighter', id: S.recipeId, mode: '50' }).then(function (d) { S.msg = d.note; draw(); });
     else if (actName === 'planone') act({ action: 'meal', recipeId: id, mealType: 'Dinner' });
-    else if (actName === 'shopone') act({ action: 'shop', recipeIds: [id] }).then(function () { S.area = 'shop'; S.recipeId = ''; draw(); });
+    else if (actName === 'shopone') act({ action: 'shop', recipeIds: [id] }).then(function () { S.area = 'shop'; S.recipeId = ''; rememberArea(); draw(); });
     else if (actName === 'shopsavory') act({ action: 'shop', recipeIds: ['kit-r-01', 'kit-r-02', 'kit-r-03', 'kit-r-04', 'kit-r-05'] });
     else if (actName === 'savemeal') act({ action: 'meal', day: val('planDay'), mealType: val('planMeal'), recipeId: val('planRecipe') });
     else if (actName === 'shopplan') act({ action: 'shop', recipeIds: ((S.data && S.data.plans) || []).map(function (p) { return p.recipeId; }) });
@@ -583,7 +613,7 @@
     var root = document.getElementById(ROOT);
     if (!root) return;
     css(); bind(root);
-    if (!S.data && !S.loading) load();
+    if (!S.data && !S.loading) { S.area = savedArea(); load(); }
     else draw();
   };
 })();

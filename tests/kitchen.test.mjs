@@ -420,4 +420,52 @@ await t('seed collection is To Try, Kai portions stay pending, and master needs 
   assert.equal(urgent.intent, 'urgent');
 });
 
+await t('Kitchen GET reads page bodies in parallel and does not generate photos', async () => {
+  reset();
+  await run('POST', { kitchen: true, action: 'bootstrap' });
+  const inner = globalThis.fetch;
+  let inflight = 0;
+  let peak = 0;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    const child = /\/blocks\/[^/]+\/children/.test(u) && (init.method || 'GET') === 'GET';
+    if (child) {
+      inflight += 1;
+      peak = Math.max(peak, inflight);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    try { return await inner(url, init); }
+    finally { if (child) inflight -= 1; }
+  };
+  const started = Date.now();
+  const desk = await run('GET');
+  const coldMs = Date.now() - started;
+  globalThis.fetch = inner;
+  assert.equal(desk.s, 200, JSON.stringify(desk.j));
+  assert.ok(desk.j.build);
+  assert.ok(peak > 1, 'page bodies should load together, peak ' + peak);
+  assert.equal(calls.some((c) => String(c.u).includes('image.pollinations.ai')), false);
+  const cachedStarted = Date.now();
+  const again = await run('GET');
+  const cachedMs = Date.now() - cachedStarted;
+  assert.equal(again.s, 200);
+  assert.equal(again.j.cached, true);
+  assert.ok(again.j.build);
+  assert.ok(cachedMs < coldMs || cachedMs < 40);
+  console.log('kitchen-load-timing coldMs=' + coldMs + ' cachedMs=' + cachedMs + ' peak=' + peak);
+});
+
+await t('Kitchen panel shows the last desk immediately and the app restores the open tab', async () => {
+  const fs = await import('node:fs');
+  const panel = fs.readFileSync(new URL('../kitchen-panel.js', import.meta.url), 'utf8');
+  const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(panel, /plos_kitchen_desk/);
+  assert.match(panel, /readDesk\(/);
+  assert.match(panel, /applyDesk\(cached\)/);
+  assert.match(panel, /plos_kitchen_area/);
+  assert.match(html, /function restoreTab\(/);
+  assert.match(html, /plos_tab/);
+  assert.match(html, /restoreTab\(\)/);
+});
+
 console.log('kitchen tests', n);
