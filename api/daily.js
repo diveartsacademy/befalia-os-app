@@ -8,6 +8,7 @@
 // route refuses everyone, including the cron, and writes nothing.
 import { cronAuthorized } from './_daily.js';
 import { runDaily, witaDate } from './tasks.js';
+import { runHomeDaily } from './_home-route.js';
 
 function headers() {
   const token = process.env.NOTION_TOKEN;
@@ -27,6 +28,8 @@ export default async function handler(req, res) {
   try {
     const ran = await runDaily(headers(), witaDate());
     if (!ran.ok) { res.status(502).json({ ok: false, today: ran.today, error: ran.error || 'Daily tasks were not written' }); return; }
+    let home = null;
+    try { home = await runHomeDaily(); } catch (e) { home = { ok: false }; }
     // Counts only. The cron log does not need the task names.
     res.status(200).json({
       ok: true,
@@ -34,6 +37,7 @@ export default async function handler(req, res) {
       created: ran.created,
       archived: ran.archived,
       templates: (ran.templates || []).length,
+      home: home && home.ok ? { picks: home.picks, ahead: home.ahead } : { ok: false },
     });
   } catch (e) {
     res.status(502).json({ ok: false, error: String(e.message || e) });

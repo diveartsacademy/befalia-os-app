@@ -13,15 +13,18 @@
 //
 // Photos are uploaded with Notion's file upload API and stored on the Photo
 // files property. The browser has already resized the long edge to about
-// 1600 px and flattened a Live Photo to a still JPEG. Nothing here calls
-// the vision route or estimates calories.
+// 1600 px and flattened a Live Photo to a still JPEG. After the photo is
+// kept, the server estimates calories and nutrients when ANTHROPIC_API_KEY
+// is set. A failed estimate still saves the meal.
 //
 // FOOD_DB_ID overrides find-or-create. The parent page is Health.
 import { requireKey } from './_auth.js';
 import {
   DB_TITLE, FOOD_PAGE, databaseSchema, chooseDb, witaDate, notionUrl,
   cleanMeal, decodeJpeg, toProperties, mapPage, viewModel, counts, parseViewDay,
+  NUTRIENT_PROPS, cleanNutrients, historyView,
 } from './_food.js';
+import { estimateMealPhoto } from './vision.js';
 
 const NOTION = 'https://api.notion.com/v1';
 // Database reads stay on the version the rest of this app uses.
@@ -102,7 +105,19 @@ async function resolveDb(H, { create }) {
     },
   });
   dbCache = nid(d.id);
+  await ensureNutrients(dbCache);
   return dbCache;
+}
+
+async function ensureNutrients(db) {
+  try {
+    const cur = await notion('/databases/' + db, headers(DB_VERSION, true));
+    const have = (cur && cur.properties) || {};
+    const missing = {};
+    Object.keys(NUTRIENT_PROPS).forEach((k) => { if (!have[k]) missing[k] = NUTRIENT_PROPS[k]; });
+    if (!Object.keys(missing).length) return;
+    await notion('/databases/' + db, headers(DB_VERSION, true), { method: 'PATCH', body: { properties: missing } });
+  } catch (e) { /* older meals still load */ }
 }
 
 async function readRows(db, H) {
@@ -193,7 +208,9 @@ export default async function handler(req, res) {
       const H = headers(DB_VERSION, true);
       const db = await resolveDb(H, { create: false });
       const rows = db ? await readRows(db, H) : [];
-      send(res, 200, desk(rows, today, day, db));
+      const view = desk(rows, today, day, db);
+      if (req.query && req.query.range) view.history = historyView(rows, today, String(req.query.range));
+      send(res, 200, view);
       return;
     }
 
@@ -216,10 +233,31 @@ export default async function handler(req, res) {
       const bytes = decodeJpeg(body.photo);
       const H = headers(DB_VERSION, true);
       const db = await resolveDb(H, { create: true });
+      await ensureNutrients(db);
+      let estimate = null;
+      try {
+        const b64 = String(body.photo || '').replace(/^data:image\/jpeg;base64,/, '');
+        estimate = await estimateMealPhoto(b64, 'image/jpeg', row.note);
+      } catch (e) { estimate = null; }
+      if (estimate && !estimate.error) row.nutrients = cleanNutrients(estimate);
       const uploadId = await uploadJpeg(bytes);
       const saved = await insertRow(row, uploadId, db);
       const rows = await readRows(db, H);
-      send(res, 200, { ok: true, meal: saved, view: desk(rows, today, row.day, db) });
+      send(res, 200, {
+        ok: true,
+        meal: saved,
+        estimate: estimate && !estimate.error ? cleanNutrients(estimate) : null,
+        estimateError: estimate && estimate.error ? estimate.error : (estimate ? null : 'Nutrition estimate is waiting on ANTHROPIC_API_KEY.'),
+        view: desk(rows, today, row.day, db),
+      });
+      return;
+    }
+
+    if (action === 'history') {
+      const H = headers(DB_VERSION, true);
+      const db = await resolveDb(H, { create: false });
+      const rows = db ? await readRows(db, H) : [];
+      send(res, 200, { ok: true, history: historyView(rows, today, body.range || 'week') });
       return;
     }
 

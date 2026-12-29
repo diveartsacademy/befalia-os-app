@@ -8,6 +8,7 @@ import foodHandler from './_food-route.js';
 import relateHandler from './_relate-route.js';
 import kitchenHandler from './_kitchen-route.js';
 import chatHandler from './_chat-route.js';
+import homeHandler from './_home-route.js';
 
 export const config = { maxDuration: 60 };
 
@@ -55,6 +56,16 @@ export function isChatRequest(req) {
   return !!(body && body.chat === true);
 }
 
+export function isHomeRequest(req) {
+  const q = (req && req.query) || {};
+  if (q.home === '1' || q.home === 1 || q.home === true) return true;
+  const url = String((req && req.url) || '');
+  if (url.indexOf('/api/home') !== -1 || url.indexOf('home=1') !== -1) return true;
+  let body = req && req.body;
+  if (typeof body === 'string') { try { body = JSON.parse(body || '{}'); } catch (e) { body = null; } }
+  return !!(body && body.home === true);
+}
+
 export function isFoodRequest(req) {
   const q = (req && req.query) || {};
   if (q.food === '1' || q.food === 1 || q.food === true) return true;
@@ -71,6 +82,7 @@ export default async function handler(req, res) {
   if (isRelateRequest(req)) return relateHandler(req, res);
   if (isChatRequest(req)) return chatHandler(req, res);
   if (isKitchenRequest(req)) return kitchenHandler(req, res);
+  if (isHomeRequest(req)) return homeHandler(req, res);
   if (req.method !== 'POST') { res.status(405).json({ error: 'POST only' }); return; }
   // This route holds the Notion token for the whole personal OS. Unauthenticated
   // it lets anyone with the URL read and write every page the token can reach.

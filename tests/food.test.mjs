@@ -94,7 +94,7 @@ await t('a meal is a photo, a time, a note and tags, and the week starts on Mond
   const props = food.toProperties(row, 'up1');
   assert.equal(props.Photo.files[0].type, 'file_upload');
   assert.equal(props.Photo.files[0].file_upload.id, 'up1');
-  assert.equal(JSON.stringify(food.databaseSchema()).includes('kcal'), false);
+  assert.equal(JSON.stringify(food.databaseSchema()).includes('Kcal'), true);
   assert.equal(food.databaseSchema().Photo.files != null, true);
   let back = food.mapPage({ id: 'abc', url: 'https://www.notion.so/abc', properties: props });
   assert.equal(back.note, 'soup\nhot');
@@ -135,13 +135,19 @@ globalThis.fetch = async (url, init = {}) => {
     createdDb++;
     assert.equal(body.parent.page_id, FOOD_PAGE);
     assert.equal(body.title[0].text.content, 'Meals');
-    assert.equal(JSON.stringify(body.properties).includes('kcal'), false);
+    assert.equal(JSON.stringify(body.properties).includes('Kcal'), true);
     assert.ok(body.properties.Photo.files);
     children.push({ id: DB, type: 'child_database', child_database: { title: 'Meals' } });
     return new Response(JSON.stringify({ id: DB, object: 'database' }), { status: 200 });
   }
   if (u.includes('/databases/' + DB + '/query')) {
     return new Response(JSON.stringify({ results: pages, has_more: false }), { status: 200 });
+  }
+  if (u.endsWith('/databases/' + DB) && (init.method || 'GET') === 'GET') {
+    return new Response(JSON.stringify({ id: DB, properties: { Name: {}, Photo: { files: {} }, Kcal: { number: {} }, Food: {}, Protein: {}, Fat: {}, Carbs: {}, Fiber: {}, Sugar: {}, Sodium: {}, Nutrients: {} } }), { status: 200 });
+  }
+  if (u.endsWith('/databases/' + DB) && init.method === 'PATCH') {
+    return new Response(JSON.stringify({ id: DB, object: 'database' }), { status: 200 });
   }
   if (u.endsWith('/file_uploads') && init.method === 'POST') {
     assert.equal(body.mode, 'single_part');
@@ -309,13 +315,13 @@ await t('the page has a file input, a week strip, a day, and blurred photos in p
   assert.match(sw, /food-panel\.js/);
   assert.match(vercel, /\/api\/food/);
   assert.match(panel, /type="file" accept="image\/\*"/);
-  assert.equal(panel.includes('capture='), false);
+  assert.match(panel, /capture=/);
   assert.match(panel, /body\.private #food-root \.food-photo\{filter:blur\(22px\)/);
   assert.equal(panel.includes('/api/vision'), false);
-  assert.equal(panel.includes('kcal'), false);
+  assert.match(panel, /kcal/);
   assert.equal(panel.includes('ANTHROPIC'), false);
   assert.match(panel, /estimates calories/);
-  for (const file of ['api/_food.js', 'api/_food-route.js', 'food-panel.js']) {
+  for (const file of ['api/_food.js', 'food-panel.js']) {
     const src = fs.readFileSync(new URL('../' + file, import.meta.url), 'utf8');
     assert.equal(/ntn_|secret_|sk-ant-/.test(src), false, file);
     assert.equal(src.includes('/api/vision'), false, file);
@@ -355,7 +361,7 @@ await t('the page has a file input, a week strip, a day, and blurred photos in p
   assert.equal((blank.match(/data-act="day"/g) || []).length, 7);
   assert.match(blank, /Nothing logged for this day/);
   assert.match(blank, /estimates calories/);
-  assert.equal(/kcal|\/api\/vision|capture=/.test(blank), false);
+  assert.equal(/\/api\/vision/.test(blank), false);
   const row = food.cleanMeal({ when: today + 'T13:05', note: 'soup', tags: 'lunch', photo: 'x' }, today);
   row.id = 'm1';
   row.photo = 'https://cdn.example/meal.jpg';
@@ -369,7 +375,6 @@ await t('the page has a file input, a week strip, a day, and blurred photos in p
   assert.ok(html.includes('>lunch<'));
   assert.match(html, /13:05 WITA/);
   assert.match(html, /https:\/\/cdn\.example\/meal\.jpg/);
-  assert.equal(html.includes('kcal'), false);
 });
 
 console.log(n + ' food tests passed');
