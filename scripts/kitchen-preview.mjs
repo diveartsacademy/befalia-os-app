@@ -46,7 +46,7 @@ function desk(extra) {
     if (reco[key] && reco[key].id && byId[reco[key].id]) reco[key] = byId[reco[key].id];
   });
   return Object.assign({
-    ok: true, ai: false, needsSetup: !ready, today, prefs: state.prefs,
+    ok: true, ai: false, build: 'preview', needsSetup: !ready, today, prefs: state.prefs,
     recipes, versions: state.versions, logs: state.logs, plans: state.plans,
     shops: state.shops, pantry: state.pantry, kai: state.kai, kaiLogs: state.kaiLogs,
     reco, purchases: state.purchases, waste: state.waste, stats: dashboardStats(state),

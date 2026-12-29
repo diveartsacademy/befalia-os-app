@@ -38,10 +38,15 @@ export function pollinationsUrl(recipe, seed) {
     + '&model=flux';
 }
 
+export function isDurablePhoto(url) {
+  const u = String(url || '');
+  return /^https:\/\//.test(u) && u.indexOf('image.pollinations.ai') === -1;
+}
+
 export function displayPhoto(recipe) {
   const r = recipe || {};
   const cover = String(r.cover || '');
-  if (/^https:\/\//.test(cover)) return cover;
+  if (isDurablePhoto(cover)) return cover;
   if (r.status === 'Archived') return '';
   return pollinationsUrl(r);
 }
@@ -49,8 +54,7 @@ export function displayPhoto(recipe) {
 export function needsPhoto(recipe) {
   const r = recipe || {};
   if (r.status === 'Archived') return false;
-  const cover = String(r.cover || '');
-  return !/^https:\/\//.test(cover);
+  return !isDurablePhoto(r.cover);
 }
 
 export function photoFromPage(pg) {

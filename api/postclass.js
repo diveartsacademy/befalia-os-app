@@ -19,6 +19,7 @@ import { TASKS_DB, witaDate, mapPage } from './tasks.js';
 import { gcalIds } from './classlog.js';
 import { START, WINDOW, SECTION, addDays, classesFrom, planPostClass, stepOfNotes, taskName, taskNotes } from './_postclass.js';
 
+export const config = { maxDuration: 60 };
 const DAA_FALLBACK_URL = 'https://script.google.com/macros/s/AKfycbwJ5s1d9I6-aEwufZq3HIL6ps4JURIAhqdytcm9vQzdTjmPOD6KfcCwVRxoBJqzxvVvrw/exec';
 const daaUrl = () => process.env.DAA_API_URL || DAA_FALLBACK_URL;
 const ACTOR = 'diveartsacademy@gmail.com via Personal OS (After class)';
@@ -40,7 +41,8 @@ async function notion(path, H, opts = {}) {
 async function sheet(body) {
   if (!process.env.DAA_API_KEY) throw bad('Not connected yet: DAA_API_KEY is not set in Vercel.', 503);
   const r = await fetch(daaUrl(), { method: 'POST', redirect: 'follow', headers: { 'content-type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ ...body, key: process.env.DAA_API_KEY, actor: ACTOR }) });
+    body: JSON.stringify({ ...body, key: process.env.DAA_API_KEY, actor: ACTOR }),
+    signal: AbortSignal.timeout(12000) });
   const text = await r.text();
   let j;
   try { j = JSON.parse(text); } catch (e) { throw bad('The sheet service did not answer with JSON (Google is sometimes slow). Try again.', 502); }
@@ -134,6 +136,7 @@ export default async function handler(req, res) {
     }
     throw bad('Unknown action');
   } catch (e) {
-    res.status(e.status || 500).json({ ok: false, error: e.message || String(e) });
+    const timedOut = e && (e.name === 'TimeoutError' || e.name === 'AbortError');
+    res.status(timedOut ? 504 : (e.status || 500)).json({ ok: false, error: timedOut ? 'The after-class sync timed out. Try again.' : (e.message || String(e)) });
   }
 }

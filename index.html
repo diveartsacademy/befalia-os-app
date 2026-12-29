@@ -10,6 +10,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Befalia OS">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="shortcut icon" href="favicon.ico">
 <style>
   :root{ color-scheme: dark;
     --navy:#03070f; --navy2:#05101c; --panel:#081826; --panelb:#0b2233;
@@ -509,7 +511,7 @@
     <div class="blurb" style="margin:8px 4px 0;font-style:italic">Befa’s Kitchen · My Living Recipe Book. Private to this OS key. Starter recipes stay To Try until you cook and approve them.</div>
     <div id="kitchen-root"></div>
   </div>
-  <footer class="meta">Your daily inputs now sync to your Notion <b>Daily Log</b>, so they persist and reach your phone. Life areas read live from Notion. Cycle predictions are <b>estimates only, not medical advice</b>.</footer>
+  <footer class="meta">Your daily inputs now sync to your Notion <b>Daily Log</b>, so they persist and reach your phone. Life areas read live from Notion. Cycle predictions are <b>estimates only, not medical advice</b>. <span id="build-id"></span></footer>
 </div>
 
 <script>
@@ -647,7 +649,7 @@ const ROUTES={
 };
 
 /* ---------- tabs ---------- */
-function showTab(id){const b=document.querySelector('.tab[data-pane="'+id+'"]');const p=document.getElementById(id);if(!b||!p)return;document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));document.querySelectorAll('.tabpane').forEach(x=>x.classList.remove('active'));b.classList.add('active');p.classList.add('active');window.scrollTo({top:0,behavior:'smooth'});if(id==='tab-business'&&typeof window.bizOpen==='function')window.bizOpen();if(id==='tab-finance'&&typeof window.finOpen==='function')window.finOpen();if(id==='tab-finance'&&typeof window.subsOpen==='function')window.subsOpen();if(id==='tab-room'&&typeof window.meOpen==='function')window.meOpen();if(id==='tab-areas'&&typeof window.dpOpen==='function')window.dpOpen();if(id==='tab-areas'&&typeof window.peopleOpen==='function')window.peopleOpen();if(id==='tab-goals'&&typeof glLoad==='function'&&!GL.loaded&&!GL.loading)glLoad();if(id==='tab-todo'&&typeof tdLoad==='function'&&TD.loaded&&(!TD.lastSync||Date.now()-TD.lastSync.getTime()>60000))tdLoad(true);if(id==='tab-social'&&typeof window.socOpen==='function')window.socOpen();if(id==='tab-health'&&typeof window.foodOpen==='function')window.foodOpen();if(id==='tab-health'&&typeof window.healthOpen==='function')window.healthOpen();if(id==='tab-command'&&typeof window.homeOpen==='function')window.homeOpen();if(id==='tab-kitchen'&&typeof window.kitchenOpen==='function')window.kitchenOpen();}
+function showTab(id){const b=document.querySelector('.tab[data-pane="'+id+'"]');const p=document.getElementById(id);if(!b||!p)return;document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));document.querySelectorAll('.tabpane').forEach(x=>x.classList.remove('active'));b.classList.add('active');p.classList.add('active');window.scrollTo({top:0,behavior:'smooth'});if(id==='tab-business'&&typeof window.bizOpen==='function')window.bizOpen();if(id==='tab-finance'&&typeof window.finOpen==='function')window.finOpen();if(id==='tab-finance'&&typeof window.subsOpen==='function')window.subsOpen();if(id==='tab-room'&&typeof window.meOpen==='function')window.meOpen();if(id==='tab-room'&&typeof refreshMyJournals==='function')refreshMyJournals();if(id==='tab-areas'&&typeof window.dpOpen==='function')window.dpOpen();if(id==='tab-areas'&&typeof window.peopleOpen==='function')window.peopleOpen();if(id==='tab-goals'&&typeof glLoad==='function'&&!GL.loaded&&!GL.loading)glLoad();if(id==='tab-todo'&&typeof tdLoad==='function'&&TD.loaded&&(!TD.lastSync||Date.now()-TD.lastSync.getTime()>60000))tdLoad(true);if(id==='tab-social'&&typeof window.socOpen==='function')window.socOpen();if(id==='tab-health'&&typeof window.foodOpen==='function')window.foodOpen();if(id==='tab-health'&&typeof window.healthOpen==='function')window.healthOpen();if(id==='tab-command'&&typeof window.homeOpen==='function')window.homeOpen();if(id==='tab-kitchen'&&typeof window.kitchenOpen==='function')window.kitchenOpen();}
 function buildTabs(){
   const bar=document.getElementById('tabs');
   [['tab-command','Home'],['tab-todo','To-Do'],['tab-goals','Goals'],['tab-health','Health'],['tab-kitchen','Kitchen'],['tab-areas','Relationship'],['tab-room','About Me'],['tab-business','Business'],['tab-finance','Finance'],['tab-social','Social']].forEach((t,i)=>{
@@ -908,18 +910,20 @@ function keywordClassify(text){const t=text.toLowerCase();let cat='Reflection';
   else if(/\b(grow|discipline|standard|better version|self[- ]worth|boundary|boundaries|high value)\b/.test(t))cat='Growth';
   else if(/\b(met|talked to|called|dia|rie|natanya|beben|feri|nita|supri)\b/.test(t))cat='Person';
   let mood=3;if(/\b(happy|grateful|great|excited|joy|proud|good|calm|content|hopeful|senang|bahagia|bersyukur|bangga|tenang)\b/.test(t))mood=4;if(/\b(amazing|best|thrilled|wonderful|fantastic|blessed)\b/.test(t))mood=5;if(/\b(sad|down|tired|anxious|stress|angry|upset|cry|bad|lonely|worried|hurt|sedih|kecewa|marah|nangis|sendirian|sakit hati)\b/.test(t))mood=2;if(/\b(hopeless|depress|worst|awful|panic|broke down|empty|numb|overwhelmed)\b/.test(t))mood=1;
-  return {category:cat,mood,title:text.split(/\s+/).slice(0,6).join(' ')};}
+  return {category:cat,mood,title:journalTitle(text)};}
+function journalTitle(text){const line=String(text||'').split(/\n/).map(s=>s.trim()).find(Boolean)||'Journal';const words=line.replace(/\s+/g,' ').split(' ').filter(Boolean).slice(0,8);let title=words.join(' ');if(title.length>56)title=title.slice(0,56).replace(/\s+\S*$/,'').trim();if(line.length>title.length)title+='…';return title||'Journal';}
+function refreshMyJournals(){const host=document.getElementById('trackers');if(!host||typeof TRACKERS==='undefined')return;host.querySelectorAll('[data-notion="'+MY_JOURNALS_ID+'"]').forEach(el=>el.remove());const t=TRACKERS.find(x=>x.id===MY_JOURNALS_ID);if(t)renderArea(t,'trackers');}
 async function classify(text){const prompt='Classify this personal journal entry. Routing rule: if it is mainly about Befalia herself — her own feelings, her day, her growth, her thoughts — use "Reflection" (it is saved as a dated Journal entry). Use "Relationship" (a romantic interest), "Person" (a friend/colleague) or "Family" ONLY when it is mainly about a specific other person. Reply ONLY with compact JSON, no prose: {"category": one of ["Relationship","Person","Family","Health","Worry","Growth","Ideas","Goals","Decision","Problem","Finance","Reflection"], "person": the specific person\'s name if the entry is mainly about one other named person, else "", "mood": integer 1-5 estimating emotional tone (1 very low, 5 very good), "title": a 3-6 word title}. Entry: """'+text+'"""';
-  try{const res=await window.cowork.askClaude(prompt,[]);const s=asText(res);const m=s.match(/\{[\s\S]*\}/);const obj=JSON.parse(m?m[0]:s);const cat=ROUTES[obj.category]?obj.category:'Reflection';let mood=parseInt(obj.mood,10);if(!(mood>=1&&mood<=5))mood=keywordClassify(text).mood;const title=(obj.title&&(''+obj.title).trim())||text.split(/\s+/).slice(0,6).join(' ');const person=(obj.person&&(''+obj.person).trim())||'';return {category:cat,mood,title,person};}catch(e){return keywordClassify(text);}}
+  try{const res=await window.cowork.askClaude(prompt,[]);const s=asText(res);const m=s.match(/\{[\s\S]*\}/);const obj=JSON.parse(m?m[0]:s);const cat=ROUTES[obj.category]?obj.category:'Reflection';let mood=parseInt(obj.mood,10);if(!(mood>=1&&mood<=5))mood=keywordClassify(text).mood;const title=journalTitle((obj.title&&(''+obj.title).trim())||text);const person=(obj.person&&(''+obj.person).trim())||'';return {category:cat,mood,title,person};}catch(e){return keywordClassify(text);}}
 async function saveJournal(){const box=document.getElementById('jnl-box');const text=(box.value||'').trim();if(!text){jnlStatus('Write something first.');return;}
   const btn=document.getElementById('jnl-save');btn.disabled=true;jnlStatus('Reading your entry…');
   const c=await classify(text);const route=ROUTES[c.category]||ROUTES.Reflection;jnlStatus('Saving to '+route.label+'…');
-  const title=today()+' · '+(c.title||'Journal');const content=text+'\n\n---\nLogged from dashboard · Mood (est.): '+c.mood+'/5 · Category: '+c.category+(c.person?(' · Person: '+c.person):'');let url='';
+  const title=today()+' · '+journalTitle(c.title||text);const content=text+'\n\n---\nLogged from dashboard · Mood (est.): '+c.mood+'/5 · Category: '+c.category+(c.person?(' · Person: '+c.person):'');let url='';
   try{const r=await window.cowork.callMcpTool(CREATE_TOOL,{parent:{type:'page_id',page_id:route.id},pages:[{icon:route.icon,properties:{title:title},content:content}]});let data=r&&r.structuredContent?r.structuredContent:(r&&r.content&&r.content[0]?JSON.parse(r.content[0].text):null);url=data&&data.pages&&data.pages[0]?data.pages[0].url:'';jnlStatus('Saved to '+route.icon+' '+route.label+' · mood '+c.mood+'/5');}catch(e){jnlStatus('Saved locally (Notion save failed — retry later).');}
   journalLog.push({date:today(),ts:Date.now(),category:c.category,mood:c.mood,title:c.title,text:text,url:url});LS.set('plos_journal',journalLog);
   mental[today()]=Object.assign({},mental[today()],{score:c.mood});LS.set('plos_mental',mental);
   text.split(/\n/).forEach(line=>{const m=line.match(/^\s*task\s*:\s*(.+)/i);if(m&&m[1].trim()){tdCaptureFromJournal(m[1].trim());}});
-  box.value='';btn.disabled=false;renderJournalRecent();scheduleSync();}
+  box.value='';btn.disabled=false;renderJournalRecent();refreshMyJournals();scheduleSync();}
 function renderJournalRecent(){const box=document.getElementById('jnl-recent');if(!box)return;const recent=journalLog.slice(-4).reverse();if(!recent.length){box.innerHTML='';return;}
   let html='<div class="dots" style="display:block;margin-top:10px"><span class="lbl">Recent captures</span></div>';
   recent.forEach(e=>{const r=ROUTES[e.category]||ROUTES.Reflection;html+='<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--line);font-size:12.5px"><span style="flex:none">'+r.icon+'</span><span style="flex:1;color:var(--ink)">'+escapeHtml(e.title||'(entry)')+'</span><span style="color:var(--dim);font-size:10.5px">'+r.label+'</span>'+(e.url?'<a href="'+e.url+'" target="_blank" rel="noopener" style="color:var(--aqua);font-size:11px;text-decoration:none">open</a>':'')+'</div>';});
@@ -1409,11 +1413,18 @@ async function tdLoadArchive(){
    the sheet tab OS_POSTCLASS. Synced on load at most every 10 minutes, and right
    after a class is sent to the books or its videos are sent. */
 async function pcApi(body){
-  const r=await fetch('/api/postclass',{method:body?'POST':'GET',headers:osHeaders(),body:body?JSON.stringify(body):undefined});
-  if(r.status===401){osUnauthorised();throw new Error('OS key refused');}
-  let j={};try{j=await r.json();}catch(e){j={};}
-  if(!r.ok||!j.ok)throw new Error(j.error||('HTTP '+r.status));
-  return j;
+  const ctrl=typeof AbortController==='function'?new AbortController():null;
+  const timer=setTimeout(function(){if(ctrl)ctrl.abort();},15000);
+  try{
+    const r=await fetch('/api/postclass',{method:body?'POST':'GET',headers:osHeaders(),body:body?JSON.stringify(body):undefined,signal:ctrl?ctrl.signal:undefined});
+    if(r.status===401){osUnauthorised();throw new Error('OS key refused');}
+    let j={};try{j=await r.json();}catch(e){j={};}
+    if(!r.ok||!j.ok)throw new Error(j.error||('HTTP '+r.status));
+    return j;
+  }catch(e){
+    if(e&&(e.name==='AbortError'||/abort/i.test(String(e.message||e))))throw new Error('After-class sync timed out');
+    throw e;
+  }finally{clearTimeout(timer);}
 }
 /* 19 Oct 2026: debt reminders and Finance paid records move from Payments
    (Bayar) to their own title, Pembayaran Hutang. Done here, with the key on

@@ -283,6 +283,7 @@ await t('recipe photo prompts match the dish and missing covers are detected', a
   assert.match(prompt, /no text/i);
   assert.equal(photo.needsPhoto({ name: 'Soup', cover: '' }), true);
   assert.equal(photo.needsPhoto({ name: 'Soup', cover: 'https://cdn.example/soup.jpg' }), false);
+  assert.equal(photo.needsPhoto({ name: 'Soup', cover: 'https://image.pollinations.ai/prompt/soup' }), true);
   assert.equal(photo.needsPhoto({ name: 'Soup', cover: '', status: 'Archived' }), false);
   assert.match(photo.displayPhoto(recipe), /^https:\/\/image\.pollinations\.ai\/prompt\//);
   assert.equal(photo.displayPhoto({ name: 'Soup', cover: 'https://cdn.example/soup.jpg' }), 'https://cdn.example/soup.jpg');
@@ -302,6 +303,7 @@ await t('missing recipe photos generate through Pollinations without an OpenAI k
   await run('POST', { kitchen: true, action: 'bootstrap' });
   const before = await run('GET');
   assert.equal(before.j.images, true);
+  assert.ok(before.j.build);
   assert.ok(before.j.recipes.every((r) => !r.cover));
   assert.ok(before.j.recipes.every((r) => /^https:\/\/image\.pollinations\.ai\/prompt\//.test(r.photoUrl || '')));
   assert.ok(before.j.reco && before.j.reco.featured && /^https:\/\/image\.pollinations\.ai\/prompt\//.test(before.j.reco.featured.photoUrl || ''));
@@ -352,6 +354,9 @@ await t('17 kitchen panel exposes the main areas and cooking controls', async ()
   assert.match(src, /data-poll/);
   assert.match(src, /liveRecipe/);
   assert.match(src, /armPhotos/);
+  assert.match(src, /retry-after/);
+  assert.match(src, /k-today-photo/);
+  assert.match(src, /Build /);
   ['Dashboard', 'Daily', 'Library', 'Master', 'Experiments', 'Planner', 'Shopping', 'Pantry', 'Nutrition', 'Kai', 'History', 'Settings'].forEach((label) => {
     assert.match(src, new RegExp(label));
   });

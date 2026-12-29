@@ -23,7 +23,7 @@ import {
   humanNutritionTotal, kaiNutritionTotal, lighterVersion, emptyKaiProfile, counts,
   STATUSES,
 } from './_kitchen.js';
-import { needsPhoto, photoSeed, pollinationsUrl, displayPhoto } from './_kitchen-photo.js';
+import { needsPhoto, photoSeed, pollinationsUrl, displayPhoto, isDurablePhoto } from './_kitchen-photo.js';
 import { decodeJpeg } from './_food.js';
 
 const NOTION = 'https://api.notion.com/v1';
@@ -81,25 +81,40 @@ function capLimit() {
   return Math.max(1, Math.min(50, n));
 }
 
+function logNotion(path, status, d) {
+  const code = d && d.code ? String(d.code) : '';
+  const msg = d && d.message ? String(d.message).slice(0, 180) : '';
+  console.log('kitchen-notion', status, code, msg, String(path || '').split('?')[0]);
+}
+
 async function notion(path, H, opts = {}) {
-  let r;
-  try {
-    r = await fetch(NOTION + path, {
-      method: opts.method || 'GET',
-      headers: H,
-      body: opts.body ? JSON.stringify(opts.body) : undefined,
-    });
-  } catch (e) {
-    throw fail('Notion could not be reached', 502);
-  }
-  let d = {};
-  try { d = await r.json(); } catch (e) { d = {}; }
-  if (!r.ok || d.object === 'error') {
+  let last = {};
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let r;
+    try {
+      r = await fetch(NOTION + path, {
+        method: opts.method || 'GET',
+        headers: H,
+        body: opts.body ? JSON.stringify(opts.body) : undefined,
+      });
+    } catch (e) {
+      throw fail('Notion could not be reached', 502);
+    }
+    let d = {};
+    try { d = await r.json(); } catch (e) { d = {}; }
+    last = d;
+    if (r.ok && d.object !== 'error') return d;
+    logNotion(path, r.status, d);
+    if (r.status === 429 || d.code === 'rate_limited') {
+      const wait = parseInt(r.headers.get('retry-after') || '1', 10);
+      await new Promise((resolve) => setTimeout(resolve, Math.max(1, wait) * 1000));
+      continue;
+    }
     throw fail(d.code === 'object_not_found'
       ? 'Notion says the Health page or the Kitchen database is not shared with the Befalia OS integration.'
       : 'Notion could not keep that. Nothing else was changed.', 502);
   }
-  return d;
+  throw fail('Notion could not keep that. Nothing else was changed.', 502);
 }
 
 async function listChildren(H) {
@@ -168,7 +183,7 @@ async function readBlocks(id, H) {
 async function clearChildren(id, H) {
   const blocks = await readBlocks(id, H);
   for (const b of blocks) {
-    if (!b.id || b.type === 'child_page' || b.type === 'child_database') continue;
+    if (!b.id || b.type === 'child_page' || b.type === 'child_database' || b.type === 'image') continue;
     await notion('/blocks/' + b.id, H, { method: 'DELETE' });
   }
 }
@@ -226,6 +241,10 @@ async function loadState(db, H, prefs) {
     if (row.kind === 'Recipe') {
       const recipe = Object.assign({ notionId: row.notionId }, body);
       if (row.photo) recipe.cover = row.photo;
+      if (!isDurablePhoto(recipe.cover)) {
+        const img = (await readBlocks(row.notionId, H)).find((b) => b && b.type === 'image' && b.image && b.image.file && b.image.file.url);
+        if (img) recipe.cover = img.image.file.url;
+      }
       state.recipes.push(recipe);
     }
     else if (row.kind === 'Version') state.versions.push(Object.assign({ notionId: row.notionId, recipeId: body.recipeId || row.recipeId }, body));
@@ -295,6 +314,7 @@ function deskPayload(state, db, extra) {
     purchases: state.purchases,
     waste: state.waste,
     stats: dashboardStats(state),
+    build: String(process.env.VERCEL_GIT_COMMIT_SHA || process.env.BUILD_ID || 'dev').slice(0, 7),
     notion: { database: db ? notionUrl(db) : null },
     schedule: {
       dailyRefreshConfigured: false,
@@ -357,11 +377,9 @@ async function callModel(system, user) {
 }
 
 async function ensurePhotoProp(db) {
-  try {
-    const cur = await notion('/databases/' + db, headers(true));
-    if (cur.properties && cur.properties.Photo) return;
-    await notion('/databases/' + db, headers(true), { method: 'PATCH', body: { properties: { Photo: { files: {} } } } });
-  } catch (e) { /* recipe JSON still holds the last cover url */ }
+  const cur = await notion('/databases/' + db, fileHeaders(true));
+  if (cur.properties && cur.properties.Photo) return;
+  await notion('/databases/' + db, fileHeaders(true), { method: 'PATCH', body: { properties: { Photo: { files: {} } } } });
 }
 
 async function uploadJpeg(bytes) {
@@ -380,8 +398,31 @@ async function uploadJpeg(bytes) {
   });
   let d = {};
   try { d = await r.json(); } catch (e) { d = {}; }
-  if (!r.ok || d.object === 'error' || d.status !== 'uploaded') throw fail('Notion did not keep the recipe photo', 502);
+  if (!r.ok || d.object === 'error' || d.status !== 'uploaded') {
+    logNotion('/file_uploads/send', r.status, d);
+    throw fail('Notion did not keep the recipe photo', 502);
+  }
   return id;
+}
+
+async function attachImageBlock(notionId, uploadId) {
+  await notion('/blocks/' + notionId + '/children', fileHeaders(true), {
+    method: 'PATCH',
+    body: {
+      children: [{
+        object: 'block',
+        type: 'image',
+        image: { type: 'file_upload', file_upload: { id: String(uploadId) } },
+      }],
+    },
+  });
+  const blocks = await readBlocks(notionId, fileHeaders(true));
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const b = blocks[i];
+    const url = b && b.type === 'image' && b.image && b.image.file && b.image.file.url;
+    if (/^https:\/\//.test(url || '')) return url;
+  }
+  return '';
 }
 
 async function attachPhoto(notionId, uploadId) {
@@ -454,9 +495,18 @@ async function saveRecipePhoto(db, H, recipe, bytes, source, extra) {
   const uploadId = await uploadJpeg(bytes);
   const notionId = recipe.notionId;
   if (!notionId) throw fail('That recipe is not here', 404);
-  const cover = await attachPhoto(notionId, uploadId);
+  let cover = '';
+  try {
+    cover = await attachPhoto(notionId, uploadId);
+  } catch (e) {
+    logPhoto('attach-property-failed', recipe);
+  }
+  if (!isDurablePhoto(cover)) {
+    try { cover = await attachImageBlock(notionId, uploadId); } catch (e) { logPhoto('attach-block-failed', recipe); }
+  }
+  if (!isDurablePhoto(cover)) throw fail('Notion did not keep the recipe photo', 502);
   const next = Object.assign({}, recipe, extra || {}, {
-    cover: cover || recipe.cover || '',
+    cover,
     photos: cover ? [cover] : (recipe.photos || []),
     photoFileId: uploadId,
     photoSource: source,
@@ -502,7 +552,7 @@ async function bumpImageMeter(db, H, today, rows, used) {
 }
 
 async function fillOnePhoto(db, H, recipe, force) {
-  if (!force && !needsPhoto(recipe) && recipe.cover) return { recipe, skipped: true };
+  if (!force && !needsPhoto(recipe)) return { recipe, skipped: true };
   const today = witaDate();
   const meter = await peekImageMeter(db, H, today);
   if (meter.capped) {
@@ -546,7 +596,7 @@ async function fillOnePhoto(db, H, recipe, force) {
       return { recipe, skipped: true, reason: 'store-failed' };
     }
   }
-  await bumpImageMeter(db, H, today, meter.rows, meter.used);
+  try { await bumpImageMeter(db, H, today, meter.rows, meter.used); } catch (e) { logPhoto('meter-failed', recipe); }
   return { recipe: saved, skipped: false };
 }
 
@@ -675,12 +725,12 @@ export default async function handler(req, res) {
           logPhoto(reason, recipe);
         }
       }
-      loaded = await loadState(db, H);
+      try { loaded = await loadState(db, H); } catch (e) { logPhoto('reload-failed', batch[0]); }
       send(res, 200, deskPayload(loaded.state, db, {
         photosLeft: loaded.state.recipes.filter((r) => needsPhoto(r)).length,
         images: imageOn(),
         photoFilled: filled > 0,
-        retryAfter: retryAfter || (filled > 0 ? 46 : 0),
+        retryAfter: retryAfter || (filled > 0 || reason === 'store-failed' ? 46 : 0),
         photoReason: reason,
       }));
       return;
