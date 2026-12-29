@@ -6,18 +6,17 @@
    certificate and to process the PADI or MFI one, and each certificate showing
    in the student's portal.
 
-   Reads GET /api/academy (her own rows of the instructor sheet, plus the
-   portal). That read takes 30 to 45 seconds, so the last answer is kept in
-   this browser and shown at once, marked with its time, while a fresh one
-   loads.
+   Reads GET /api/academy (ADMIN Input Data, plus the portal). The last
+   answer may be shown while a fresh one loads, marked "refreshing..." so a
+   cached copy is never presented as current.
 
    Writes, each on its own button and each saying what happened:
-     Finished, waiting for certificate   her sheet, column A of that block (two taps)
+     Finished, waiting for certificate   Input Data status of that course (two taps)
      Submitted to PADI / MFI             the portal shows "submitted"
      Save as issued (number + date)      the portal shows ISSUED, badge awarded
      Make DAA certificate                her design, filled in here, downloaded
                                          and/or saved to the student's portal
-     Mark done in my sheet               column A to "done (certificate issued-if required)" (two taps)
+     Mark done in Input Data             Input Data status to DONE (two taps)
 
    business-panel.js draws <div id="acad-root"> when the Academy chip is on and
    calls window.acadMount(). Everything else lives here.
@@ -25,8 +24,9 @@
 (function () {
   'use strict';
   var ROOT = 'acad-root';
-  var LS_LAST = 'acad_last_v3', LS_PICK = 'acad_picks_v2';   /* last v3: courses carry their package parts */
-  var A = { data: null, err: '', loading: false, busy: '', arm: '', flash: {}, gen: '', form: {}, picks: {}, search: {}, forget: {}, pending: false, notice: '' };
+  var LS_LAST = 'acad_last_v4', LS_PICK = 'acad_picks_v2';   /* v4: Input Data, old 2. STUDENTS answers dropped */
+  var A = { data: null, err: '', loading: false, stale: false, busy: '', arm: '', flash: {}, gen: '', form: {}, picks: {}, search: {}, forget: {}, pending: false, notice: '' };
+  var refreshTimer = null;
   var ORDER = ['In Progress', 'Not Started yet', 'Not Passed', 'Status not set'];
   var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var MONTH = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -36,7 +36,7 @@
   function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private window: fine */ } }
   A.picks = lsGet(LS_PICK) || {};
   var last = lsGet(LS_LAST);
-  if (last && last.ok) A.data = last;
+  if (last && last.ok) { A.data = last; A.stale = true; }
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function headers() { return (typeof osHeaders === 'function') ? osHeaders() : { 'Content-Type': 'application/json' }; }
@@ -350,7 +350,7 @@
   function cqCard(e) {
     var p = pickFor(e), ref = e.ref, parts = partsOf(e), pkg = parts.length > 1;
     var h = '<div class="ac-card cq"><div class="ac-t">' + esc(e.student) + '</div>' +
-      '<div class="ac-m">' + esc(e.course) + ' · ' + esc(e.invoice_no) + ' · row ' + esc(e.sheet_row) + (e.plan ? ' · ' + e.done + ' of ' + e.plan + ' sessions' : '') + (e.last_seen ? ' · last class ' + esc(e.last_seen) : '') + '</div>' +
+      '<div class="ac-m">' + esc(e.course) + ' · ' + esc(e.invoice_no) + ' · ' + esc(e.row_label || ('Input Data row ' + e.sheet_row)) + (e.plan ? ' · ' + e.done + ' of ' + e.plan + ' sessions' : '') + (e.last_seen ? ' · last class ' + esc(e.last_seen) : '') + '</div>' +
       portalLine(e);
     if (pkg) h += '<div class="ac-note" style="margin-top:8px">A package: ' + parts.length + ' courses, each with its own certificates.</div>';
     parts.forEach(function (pt, i) {
@@ -362,7 +362,7 @@
       h += daaLine(e, pt, p) + '</div>';
     });
     if (allIssued(e)) {
-      h += '<div class="ac-row">' + armBtn('done|' + ref, 'Mark done in my sheet', 'Tap again: row ' + e.sheet_row + ' becomes done', 'go') + '</div>';
+      h += '<div class="ac-row">' + armBtn('done|' + ref, 'Mark done in Input Data', 'Tap again: Input Data becomes done', 'go') + '</div>';
     }
     return h + fl(ref) + '</div>';
   }
@@ -370,10 +370,10 @@
   function openCard(e) {
     var pct = e.plan ? Math.min(100, Math.round(100 * e.done / e.plan)) : 0;
     return '<div class="ac-card"><div class="ac-t">' + esc(e.student) + '</div>' +
-      '<div class="ac-m">' + esc(e.course) + ' · ' + esc(e.invoice_no) + ' · row ' + esc(e.sheet_row) + ' · ' + (e.plan ? e.done + ' of ' + e.plan + ' sessions' : e.done + ' sessions taught') +
+      '<div class="ac-m">' + esc(e.course) + ' · ' + esc(e.invoice_no) + ' · ' + esc(e.row_label || ('Input Data row ' + e.sheet_row)) + ' · ' + (e.plan ? e.done + ' of ' + e.plan + ' sessions' : e.done + ' sessions taught') +
       (e.last_seen ? ' · last class ' + esc(e.last_seen) : ' · no class yet') + '</div>' +
       (e.plan ? '<div class="ac-bar"><i style="width:' + pct + '%"></i></div>' : '') +
-      '<div class="ac-row">' + armBtn('wait|' + e.ref, 'Course finished, waiting for certificate', 'Tap again to change row ' + e.sheet_row + ' in your sheet', 'ghost') + '</div>' +
+      '<div class="ac-row">' + armBtn('wait|' + e.ref, 'Course finished, waiting for certificate', 'Tap again to change Input Data for this course', 'ghost') + '</div>' +
       fl(e.ref) + '</div>';
   }
 
@@ -397,10 +397,13 @@
     A.pending = false;
     css();
     var d = A.data;
-    var h = '<div class="ac-h"><h3>My instructor desk</h3><span class="ac-fresh">' +
-      (A.loading ? 'Reading your sheet, about 40 seconds…' : (d ? 'As of ' + esc(when(d.at)) : '')) + '</span>' +
+    var fresh = '';
+    if (A.loading || A.stale) fresh = 'refreshing...';
+    else if (d) fresh = 'As of ' + esc(when(d.loaded_at || d.at)) + ' WITA · source: Input Data' + (d.via === 'divearts.sheet_raw' ? ' (mirror)' : '');
+    var h = '<div class="ac-h"><h3>My instructor desk</h3><span class="ac-fresh">' + fresh + '</span>' +
       '<button class="ac-btn ghost" data-a="refresh"' + (A.loading ? ' disabled' : '') + '>Refresh</button></div>';
-    if (A.err) h += '<div class="ac-err">' + esc(A.err) + (d ? ' Showing the last answer from ' + esc(when(d.at)) + '.' : '') + '</div>';
+    if (d && d.staleWarning && !A.loading) h += '<div class="ac-err">' + esc(d.staleWarning) + '</div>';
+    if (A.err) h += '<div class="ac-err">' + esc(A.err) + (d ? ' Showing the last saved answer from ' + esc(when(d.at)) + ', refreshing...' : '') + '</div>';
     if (A.notice) h += '<div class="ac-flash">' + esc(A.notice) + '</div>';
     if (!d) { root.innerHTML = h + (A.loading ? '' : '<div class="ac-note">Nothing loaded yet.</div>'); return; }
     if (d.portalError) h += '<div class="ac-err">The student portal did not answer: ' + esc(d.portalError) + ' Certificates cannot be saved until it does.</div>';
@@ -408,7 +411,7 @@
 
     h += '<div class="ac-sec">Finished, certificate to do</div>';
     if (d.certQueueKnown === false) h += '<div class="ac-note">The sheet service is an older version without this list.</div>';
-    else if (!d.certQueue.length) h += '<div class="ac-note">None. When a course is finished, tap "Course finished, waiting for certificate" on it below, or set column A in your sheet.</div>';
+    else if (!d.certQueue.length) h += '<div class="ac-note">None. When a course is finished, tap "Course finished, waiting for certificate" on it below, or set the status in Input Data.</div>';
     else h += d.certQueue.map(cqCard).join('');
 
     h += '<div class="ac-sec">Still in progress</div>';
@@ -420,6 +423,14 @@
     var other = d.enrolments.filter(function (e) { return ORDER.indexOf(e.status) < 0; });
     if (other.length) h += '<div class="ac-note"><b>Other status</b> · ' + other.length + '</div>' + other.map(openCard).join('');
 
+    h += '<div class="ac-sec">Certified / done</div>';
+    if (!(d.certified || []).length) h += '<div class="ac-note">None in the recent Input Data rows.</div>';
+    else h += (d.certified || []).map(function (e) {
+      return '<div class="ac-card"><div class="ac-t">' + esc(e.student) + '</div><div class="ac-m">' +
+        esc(e.course) + ' · ' + esc(e.invoice_no) + ' · ' + esc(e.row_label || ('Input Data row ' + e.sheet_row)) +
+        ' · certified / done</div></div>';
+    }).join('');
+
     h += '<div class="ac-sec">Coming up</div>' + schedule(d);
     root.innerHTML = h;
     if (A.gen) draw().then(function (cv) { if (cv && !A.busy) preparePdf(); });
@@ -428,19 +439,28 @@
   /* --------------------------------------------------------- the loader */
   function load() {
     if (A.loading) return;
-    A.loading = true; A.err = ''; render();
+    A.loading = true; A.stale = !!A.data; A.err = ''; render();
     fetch('/api/academy', { headers: headers(), cache: 'no-store' }).then(function (r) {
       if (r.status === 401) { if (typeof osUnauthorised === 'function') osUnauthorised(); throw new Error('Your OS key was refused. Enter it again.'); }
       return r.json().catch(function () { return {}; }).then(function (j) {
-        if (!r.ok || !j.ok) throw new Error(j.error || ('Your sheet could not be read (HTTP ' + r.status + ').'));
+        if (!r.ok || !j.ok) throw new Error(j.error || ('Input Data could not be read (HTTP ' + r.status + ').'));
         return j;
       });
     }).then(function (j) {
-      A.data = j; A.loading = false; lsSet(LS_LAST, j); render();
+      A.data = j; A.loading = false; A.stale = false; lsSet(LS_LAST, j); render();
     }).catch(function (e) {
-      A.loading = false; A.err = e.message || 'Your sheet could not be read.'; render();
+      A.loading = false; A.stale = !!A.data; A.err = e.message || 'Input Data could not be read.'; render();
     });
   }
+  function startAuto() {
+    if (refreshTimer) clearInterval(refreshTimer);
+    refreshTimer = setInterval(function () {
+      if (document.getElementById(ROOT) && !A.busy) load();
+    }, 5 * 60 * 1000);
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && document.getElementById(ROOT) && !A.busy) load();
+  });
 
   function post(body) {
     return fetch('/api/academy', { method: 'POST', headers: headers(), body: JSON.stringify(body) }).then(function (r) {
@@ -497,13 +517,13 @@
     var e = findE(ref);
     if (!e || A.busy) return;
     busy(ref);
-    post({ action: 'status', sheet_row: e.sheet_row, student: e.student, invoice_no: e.invoice_no, to: to }).then(function (j) {
+    post({ action: 'status', student: e.student, invoice_no: e.invoice_no, course: e.course, to: to }).then(function (j) {
       A.busy = ''; A.arm = '';
       if (to === 'wait') {
         A.data.enrolments = A.data.enrolments.filter(function (x) { return x !== e; });
-        e.status = j.to || 'course done, waiting for certificate';
+        e.status = 'course done, waiting for certificate';
         A.data.certQueue.unshift(e);
-        A.notice = e.student + ' (' + e.invoice_no + ', row ' + e.sheet_row + ') moved to Finished, certificate to do. Your sheet now says "' + (j.to || '') + '".';
+        A.notice = e.student + ' (' + e.invoice_no + ', ' + (e.row_label || '') + ') moved to Finished, certificate to do. Input Data now says "' + (j.to || '') + '".';
         lsSet(LS_LAST, A.data);
         render();
         post({ action: 'match', names: [e.student] }).then(function (m) {
@@ -512,10 +532,10 @@
         }).catch(function () { /* the card offers search */ });
       } else {
         A.data.certQueue = A.data.certQueue.filter(function (x) { return x !== e; });
-        A.notice = e.student + ' (' + e.invoice_no + ', row ' + e.sheet_row + ') is done. Your sheet now says "' + (j.to || '') + '".';
+        A.notice = e.student + ' (' + e.invoice_no + ', ' + (e.row_label || '') + ') is done. Input Data now says "' + (j.to || '') + '".';
         lsSet(LS_LAST, A.data); render();
       }
-    }).catch(function (err) { A.busy = ''; A.arm = ''; A.flash[ref] = { text: 'Your sheet was not changed: ' + err.message, bad: true }; render(); });
+    }).catch(function (err) { A.busy = ''; A.arm = ''; A.flash[ref] = { text: 'Input Data was not changed: ' + err.message, bad: true }; render(); });
   }
 
   function doSearch(ref) {
@@ -770,12 +790,12 @@
     }
   });
 
-  /* business-panel.js calls this after drawing <div id="acad-root">. The sheet
-     is read once per page load and again only on Refresh. */
-  var loadedOnce = false;
+  /* business-panel.js calls this after drawing <div id="acad-root">. Every
+     open of the Academy chip fetches fresh Input Data. */
   window.acadMount = function () {
     render();
-    if (!loadedOnce) { loadedOnce = true; load(); }
+    load();
+    startAuto();
   };
   window.__acadTest = { certTitle: certTitle, daaNumber: daaNumber, pickFor: pickFor, waText: waText, waDigits: waDigits, pdfFromJpeg: pdfFromJpeg, findP: findP, state: A };
 })();
