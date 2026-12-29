@@ -412,9 +412,10 @@ await t('the screen, the shell, and the function cap stay on the existing path',
   assert.equal(route.includes('console.'), false);
   assert.equal(pure.includes('console.'), false);
   assert.equal(/sk-ant-|ntn_|secret_/.test(panel + route + pure), false);
-  assert.match(index, /id="relate-root"/);
+  assert.match(index, /id="people-root"/);
   assert.match(index, /relate-panel\.js/);
-  assert.match(index, /relateOpen/);
+  assert.match(index, /people-panel\.js/);
+  assert.match(index, /peopleOpen/);
   assert.match(index, /Problem Solver/);
   assert.match(sw, /relate-panel\.js/);
   assert.match(vercel, /\/api\/relate/);
