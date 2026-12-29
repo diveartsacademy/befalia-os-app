@@ -20,6 +20,7 @@
   var S = {
     area: 'dash', data: null, err: '', msg: '', loading: false, saving: false,
     recipeId: '', servings: 0, view: 'grid', q: '', status: '', cook: null, filling: false,
+    photoQueue: [], photoActive: 0, photoBlobs: {},
     shopText: '', compare: null, chef: '', chefOut: null, filter: ''
   };
 
@@ -55,13 +56,14 @@
       '.k-cook .k-btn{min-height:52px;font-size:16px}',
       '.k-list .k-card{display:flex;justify-content:space-between;gap:12px;align-items:center}',
       '.k-photo-wrap{position:relative;display:block;width:100%;height:168px;margin:0 0 12px}',
-      '.k-photo{display:block;width:100%;height:168px;object-fit:cover;border-radius:14px;margin:0 0 12px;background:linear-gradient(160deg,#3a2a1c,#1a2830)}',
+      '.k-photo{display:block;width:100%;height:168px;object-fit:cover;object-position:center;border-radius:14px;margin:0 0 12px;background:linear-gradient(160deg,#3a2a1c,#1a2830)}',
       '.k-photo-wrap .k-photo-ph{width:100%;height:100%;margin:0}',
-      '.k-photo-wrap img.k-photo{position:absolute;inset:0;margin:0;opacity:0}',
+      '.k-photo-wrap img.k-photo{position:absolute;inset:0;margin:0;opacity:0;object-fit:cover;object-position:center}',
       '.k-photo-wrap img.k-photo.is-on{opacity:1}',
       '.k-photo-ph{display:flex;align-items:center;justify-content:center;color:#f3e6c4;font-family:var(--serif);font-size:42px}',
       '.k-list .k-photo,.k-list .k-photo-wrap{width:88px;height:88px;margin:0;flex:none}',
       '.k-detail-photo,.k-photo-wrap.k-detail-photo{height:240px}',
+      '.k-today-photo,.k-photo-wrap.k-today-photo{width:min(100%,480px);height:auto;aspect-ratio:16/10;max-height:280px}',
       '@media(max-width:720px){.k-grid{grid-template-columns:1fr}.k-nav{top:168px}}'
     ].join('');
     document.head.appendChild(s);
@@ -83,7 +85,12 @@
 
   function load() {
     S.loading = true; draw();
-    return api('GET').then(function (d) { S.data = d; S.err = ''; S.loading = false; draw(); fillPhotos(); })
+    return api('GET').then(function (d) {
+      S.data = d; S.err = ''; S.loading = false;
+      var build = document.getElementById('build-id');
+      if (build && d.build) build.textContent = 'Build ' + d.build;
+      draw(); fillPhotos();
+    })
       .catch(function (e) { S.err = e.message; S.loading = false; draw(); });
   }
 
@@ -148,7 +155,7 @@
       cardStat('Average rating', st.averageRating == null ? '—' : st.averageRating) +
       cardStat('Grocery spend', st.grocerySpendIdr == null ? '—' : ('Rp ' + st.grocerySpendIdr)) +
       '</div><p class="k-muted">' + esc(st.note || '') + '</p>' +
-      '<div class="k-card"><h3>Today</h3>' + (feat ? recipeMini(feat) : '<p class="k-muted">Open Daily Inspiration to store today’s suggestions.</p>') +
+      '<div class="k-card"><h3>Today</h3>' + (feat ? recipeMini(feat, ' k-today-photo') : '<p class="k-muted">Open Daily Inspiration to store today’s suggestions.</p>') +
       '<div class="k-row"><button class="k-btn" data-act="area" data-id="daily">Daily Inspiration</button><button class="k-btn" data-act="new">Quick add recipe</button><button class="k-btn" data-act="area" data-id="exp">Quick cooking log</button></div></div>' +
       chefBox();
   }
@@ -156,63 +163,87 @@
     return '<div class="k-card"><div class="k-muted">' + esc(label) + '</div><div class="k-stat">' + esc(value == null ? '—' : value) + '</div></div>';
   }
   function https(u) { return /^https:\/\//.test(String(u || '')) ? String(u) : ''; }
+  function durable(u) { return https(u) && String(u).indexOf('image.pollinations.ai') === -1; }
   function liveRecipe(r) {
     if (!r || !r.id) return r;
     return recipes().filter(function (x) { return x.id === r.id; })[0] || r;
   }
-  function photoSrc(r) {
-    return https(r && r.cover) || https(r && r.photoUrl) || '';
-  }
   function recipePhoto(r, extra) {
     r = liveRecipe(r) || r;
-    var stored = https(r && r.cover);
+    var stored = durable(r && r.cover) ? r.cover : '';
     var generated = https(r && r.photoUrl);
-    var src = stored || generated;
+    var cached = r && r.id && S.photoBlobs[r.id];
+    var src = stored || cached || generated;
     var name = esc((r && r.name) || 'Recipe');
     var letter = String((r && r.name) || 'R').trim().charAt(0).toUpperCase() || 'R';
     var ph = '<div class="k-photo k-photo-ph' + (extra || '') + '" aria-hidden="true">' + esc(letter) + '</div>';
     if (!src) return ph;
-    var poll = !stored && generated ? ' data-poll="1" data-src="' + esc(generated) + '"' : ' src="' + esc(src) + '"';
+    var poll = !stored && !cached && generated ? ' data-poll="1" data-src="' + esc(generated) + '" data-id="' + esc(r.id || '') + '"' : ' src="' + esc(src) + '"';
     return '<div class="k-photo-wrap' + (extra || '') + '">' + ph +
       '<img class="k-photo' + (extra || '') + '" alt="' + name + '"' + poll + ' onload="this.classList.add(\'is-on\');if(this.previousElementSibling)this.previousElementSibling.style.display=\'none\'" onerror="this.remove()">' +
       '</div>';
   }
-  function recipeMini(r) {
+  function recipeMini(r, extra) {
     r = liveRecipe(r) || r;
-    return recipePhoto(r) + '<p><b>' + esc(r.name) + '</b></p><p class="k-muted">' + esc(r.status) + ' · ' + esc(r.cuisine || '') + '</p><button class="k-btn" data-act="open" data-id="' + esc(r.id) + '">Open recipe</button>';
+    return recipePhoto(r, extra) + '<p><b>' + esc(r.name) + '</b></p><p class="k-muted">' + esc(r.status) + ' · ' + esc(r.cuisine || '') + '</p><button class="k-btn" data-act="open" data-id="' + esc(r.id) + '">Open recipe</button>';
   }
   function armPhotos() {
     var root = document.getElementById(ROOT);
     if (!root) return;
-    var queue = [].slice.call(root.querySelectorAll('img.k-photo[data-poll="1"]'));
-    clearTimeout(S.pollTimer);
-    function retry(img) {
-      queue.unshift(img);
-      S.pollTimer = setTimeout(next, 46000);
-    }
-    function next() {
-      var img = queue.shift();
-      if (!img || !img.getAttribute) return;
-      var url = img.getAttribute('data-src') || '';
-      fetch(url).then(function (r) {
-        var type = String(r.headers.get('content-type') || '');
-        if (r.status === 402 || !r.ok || type.indexOf('image/') !== 0) throw new Error('wait');
-        return r.blob();
-      }).then(function (blob) {
-        if (!blob || String(blob.type || '').indexOf('image/') !== 0) throw new Error('wait');
+    var pending = [].slice.call(root.querySelectorAll('img.k-photo[data-poll="1"]'));
+    pending.forEach(function (img) {
+      var id = img.getAttribute('data-id') || '';
+      if (id && S.photoBlobs[id]) {
         img.onload = function () {
           img.classList.add('is-on');
           if (img.previousElementSibling) img.previousElementSibling.style.display = 'none';
         };
-        img.src = URL.createObjectURL(blob);
-        next();
-      }).catch(function () { retry(img); });
-    }
-    next();
+        img.src = S.photoBlobs[id];
+        img.removeAttribute('data-poll');
+      } else if (S.photoQueue.indexOf(img) === -1) {
+        S.photoQueue.push(img);
+      }
+    });
+    pumpPhotos();
+  }
+  function pumpPhotos() {
+    if (S.photoActive >= 1) return;
+    var img = S.photoQueue.shift();
+    if (!img || !img.getAttribute) return;
+    if (!img.isConnected) { pumpPhotos(); return; }
+    var url = img.getAttribute('data-src') || '';
+    var id = img.getAttribute('data-id') || '';
+    S.photoActive += 1;
+    fetch(url).then(function (r) {
+      var type = String(r.headers.get('content-type') || '');
+      var wait = parseInt(r.headers.get('retry-after') || '0', 10);
+      if (r.status === 402 || r.status === 429 || !r.ok || type.indexOf('image/') !== 0) {
+        var err = new Error('wait');
+        err.retryAfter = wait > 0 ? wait : 46;
+        throw err;
+      }
+      return r.blob();
+    }).then(function (blob) {
+      if (!blob || String(blob.type || '').indexOf('image/') !== 0) throw new Error('wait');
+      var obj = URL.createObjectURL(blob);
+      if (id) S.photoBlobs[id] = obj;
+      img.onload = function () {
+        img.classList.add('is-on');
+        if (img.previousElementSibling) img.previousElementSibling.style.display = 'none';
+      };
+      img.src = obj;
+      S.photoActive = Math.max(0, S.photoActive - 1);
+      pumpPhotos();
+    }).catch(function (e) {
+      S.photoActive = Math.max(0, S.photoActive - 1);
+      S.photoQueue.unshift(img);
+      clearTimeout(S.pollTimer);
+      S.pollTimer = setTimeout(pumpPhotos, Math.max(1, (e && e.retryAfter) || 46) * 1000);
+    });
   }
   function fillPhotos() {
     if (S.filling || !S.data || S.data.needsSetup) return;
-    var missing = recipes().filter(function (r) { return r.status !== 'Archived' && !https(r.cover); });
+    var missing = recipes().filter(function (r) { return r.status !== 'Archived' && !durable(r.cover); });
     if (!missing.length) return;
     S.filling = true;
     api('POST', { kitchen: true, action: 'ensurePhotos' }).then(function (d) {
@@ -220,12 +251,15 @@
       if (d.recipes) S.data = d;
       draw();
       if ((d.photosLeft || 0) <= 0) return;
-      if (d.photoFilled || d.retryAfter) {
-        var wait = Math.max(1, Number(d.retryAfter) || 46) * 1000;
-        clearTimeout(S.photoTimer);
-        S.photoTimer = setTimeout(fillPhotos, wait);
-      }
-    }).catch(function () { S.filling = false; });
+      if (d.photoReason === 'capped') return;
+      var wait = Math.max(1, Number(d.retryAfter) || 46) * 1000;
+      clearTimeout(S.photoTimer);
+      S.photoTimer = setTimeout(fillPhotos, wait);
+    }).catch(function () {
+      S.filling = false;
+      clearTimeout(S.photoTimer);
+      S.photoTimer = setTimeout(fillPhotos, 46000);
+    });
   }
   function resizePhoto(file) {
     return new Promise(function (resolve, reject) {
@@ -388,7 +422,7 @@
         var db = S.data && S.data.notion && S.data.notion.database;
         var href = db || 'https://app.notion.com/p/444eb411ed7a817c94e7ee190dd14ca2';
         return '<p class="k-muted"><a href="' + esc(href) + '" target="_blank" rel="noopener">Open Befa’s Kitchen in Notion →</a></p>';
-      })() + '</div>';
+      })() + '<p class="k-muted">Build ' + esc((S.data && S.data.build) || 'dev') + '</p></div>';
   }
 
   function chefBox() {

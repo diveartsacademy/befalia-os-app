@@ -29,6 +29,10 @@ t('journals section keeps three distinct Notion stores and leaves High Value Wom
 t('Reflection capture still writes to the My Journals page', () => {
   assert.match(html, /const MY_JOURNALS_ID='438eb411ed7a81268c58cd28faa0fa8d'/);
   assert.match(html, /Reflection:\{id:'438eb411ed7a81268c58cd28faa0fa8d'/);
+  assert.match(html, /function journalTitle\(/);
+  assert.match(html, /function refreshMyJournals\(/);
+  assert.match(html, /refreshMyJournals\(\)/);
+  assert.match(html, /content=text\+/);
 });
 
 t('card Notion buttons use the card target and never fall back to Personal Life', () => {
