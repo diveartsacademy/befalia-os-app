@@ -1,6 +1,7 @@
-// Food log (14 Dec 2026). Pure rules for Befa's meals.
-// A meal is a still photo, a time, a note and tags. This module never talks
-// to Notion or the network, and it never estimates calories.
+// Food log. Pure rules for Befa's meals.
+// A meal is a still photo, a time, a note and tags. Nutrition numbers are
+// stored when the server has already estimated them. This module never talks
+// to Notion or the network.
 //
 // History lives in a Notion database titled "Meals" under the Health page.
 // It is not the old Diet Log of calorie titles, and it does not call vision.
@@ -62,6 +63,52 @@ export function databaseSchema() {
     Note: { rich_text: {} },
     Tags: { multi_select: { options: SUGGESTED_TAGS.map((name) => ({ name })) } },
     Photo: { files: {} },
+    Food: { rich_text: {} },
+    Kcal: { number: {} },
+    Protein: { number: {} },
+    Fat: { number: {} },
+    Carbs: { number: {} },
+    Fiber: { number: {} },
+    Sugar: { number: {} },
+    Sodium: { number: {} },
+    Nutrients: { rich_text: {} },
+  };
+}
+
+export const NUTRIENT_PROPS = {
+  Food: { rich_text: {} },
+  Kcal: { number: {} },
+  Protein: { number: {} },
+  Fat: { number: {} },
+  Carbs: { number: {} },
+  Fiber: { number: {} },
+  Sugar: { number: {} },
+  Sodium: { number: {} },
+  Nutrients: { rich_text: {} },
+};
+
+function numOrNull(v) {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+export function cleanNutrients(raw) {
+  const b = raw || {};
+  const extra = {};
+  ['iron', 'calcium', 'vitaminC', 'vitaminD', 'potassium', 'magnesium'].forEach((k) => {
+    const n = numOrNull(b[k]);
+    if (n != null) extra[k] = Math.round(n * 10) / 10;
+  });
+  return {
+    food: String(b.food || '').trim().slice(0, 80),
+    kcal: numOrNull(b.kcal),
+    protein: numOrNull(b.protein),
+    fat: numOrNull(b.fat),
+    carbs: numOrNull(b.carbs),
+    fiber: numOrNull(b.fiber),
+    sugar: numOrNull(b.sugar),
+    sodium: numOrNull(b.sodium),
+    extra,
   };
 }
 
@@ -245,12 +292,19 @@ export function plain(arr) {
 }
 
 export function toProperties(row, uploadId) {
+  const n = row.nutrients || {};
   const props = {
     Name: { title: [{ type: 'text', text: { content: rowTitle(row).slice(0, 200) } }] },
     When: { date: { start: row.when } },
     Note: rich(row.note || ''),
     Tags: { multi_select: (row.tags || []).map((name) => ({ name })) },
+    Food: rich(n.food || ''),
+    Nutrients: rich(n.extra && Object.keys(n.extra).length ? JSON.stringify(n.extra) : ''),
   };
+  ['kcal', 'protein', 'fat', 'carbs', 'fiber', 'sugar', 'sodium'].forEach((k) => {
+    const key = k === 'kcal' ? 'Kcal' : k.charAt(0).toUpperCase() + k.slice(1);
+    if (typeof n[k] === 'number') props[key] = { number: n[k] };
+  });
   if (uploadId) {
     props.Photo = {
       type: 'files',
@@ -303,6 +357,18 @@ export function mapPage(pg) {
     note: plain(pr.Note && pr.Note.rich_text),
     tags,
     photo: photoFrom(pr.Photo),
+    food: plain(pr.Food && pr.Food.rich_text),
+    kcal: pr.Kcal && typeof pr.Kcal.number === 'number' ? pr.Kcal.number : null,
+    protein: pr.Protein && typeof pr.Protein.number === 'number' ? pr.Protein.number : null,
+    fat: pr.Fat && typeof pr.Fat.number === 'number' ? pr.Fat.number : null,
+    carbs: pr.Carbs && typeof pr.Carbs.number === 'number' ? pr.Carbs.number : null,
+    fiber: pr.Fiber && typeof pr.Fiber.number === 'number' ? pr.Fiber.number : null,
+    sugar: pr.Sugar && typeof pr.Sugar.number === 'number' ? pr.Sugar.number : null,
+    sodium: pr.Sodium && typeof pr.Sodium.number === 'number' ? pr.Sodium.number : null,
+    extra: (() => {
+      try { return JSON.parse(plain(pr.Nutrients && pr.Nutrients.rich_text) || '{}') || {}; }
+      catch (e) { return {}; }
+    })(),
   };
 }
 
@@ -333,6 +399,15 @@ export function viewModel(rows, today, day) {
       note: r.note || '',
       tags: Array.isArray(r.tags) ? r.tags : [],
       photo: /^https:\/\//.test(r.photo || '') ? r.photo : '',
+      food: r.food || '',
+      kcal: typeof r.kcal === 'number' ? r.kcal : null,
+      protein: typeof r.protein === 'number' ? r.protein : null,
+      fat: typeof r.fat === 'number' ? r.fat : null,
+      carbs: typeof r.carbs === 'number' ? r.carbs : null,
+      fiber: typeof r.fiber === 'number' ? r.fiber : null,
+      sugar: typeof r.sugar === 'number' ? r.sugar : null,
+      sodium: typeof r.sodium === 'number' ? r.sodium : null,
+      extra: r.extra || {},
     }));
   return {
     ok: true,
@@ -343,7 +418,38 @@ export function viewModel(rows, today, day) {
     meals,
     suggestions: SUGGESTED_TAGS,
     notion: { databaseTitle: DB_TITLE },
+    totals: sumDay(meals),
   };
+}
+
+export function sumDay(meals) {
+  const keys = ['kcal', 'protein', 'fat', 'carbs', 'fiber', 'sugar', 'sodium'];
+  const out = { meals: (meals || []).length };
+  keys.forEach((k) => { out[k] = 0; });
+  for (const m of meals || []) {
+    keys.forEach((k) => { if (typeof m[k] === 'number') out[k] += m[k]; });
+  }
+  return out;
+}
+
+export function historyView(rows, today, range) {
+  const span = range === 'year' ? 365 : range === 'month' ? 30 : 7;
+  const from = addDays(today, 1 - span);
+  const meals = (rows || []).filter((r) => r && r.day && r.day >= from && r.day <= today);
+  const totals = sumDay(meals);
+  const days = {};
+  meals.forEach((m) => {
+    if (!days[m.day]) days[m.day] = [];
+    days[m.day].push(m);
+  });
+  const reduce = [];
+  const add = [];
+  const perDay = Math.max(1, Object.keys(days).length);
+  if ((totals.sugar || 0) / perDay > 40) reduce.push('sugar');
+  if ((totals.sodium || 0) / perDay > 2000) reduce.push('sodium');
+  if ((totals.protein || 0) / perDay < 50) add.push('protein');
+  if ((totals.fiber || 0) / perDay < 18) add.push('fiber');
+  return { range: range || 'week', from, to: today, totals, reduce, add, days: Object.keys(days).length };
 }
 
 export function counts(rows) {

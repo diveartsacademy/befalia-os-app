@@ -15,7 +15,7 @@
 import { requireKey } from './_auth.js';
 
 const METER_PAGE = process.env.VISION_METER_PAGE || '3cfeb411ed7a816c9045c52d6648dab3';
-const CAP = Math.max(1, parseInt(process.env.VISION_DAILY_CAP || '15', 10) || 15);
+const CAP = Math.max(1, parseInt(process.env.VISION_DAILY_CAP || '40', 10) || 40);
 const MAX_IMG_CHARS = 8 * 1024 * 1024; // base64 payload ceiling, roughly 6 MB of image
 const NH = function (token) {
   return { 'Authorization': 'Bearer ' + token, 'Notion-Version': '2022-06-28', 'Content-Type': 'application/json' };
@@ -109,43 +109,58 @@ export default async function handler(req, res) {
     return;
   }
 
+  try {
+    const out = await estimateMealPhoto(img, mime, note, { skipMeter: true });
+    if (!out || out.error) { res.status(200).json({ error: (out && out.error) || 'vision error', used: used, cap: CAP }); return; }
+    res.status(200).json(Object.assign({}, out, { used: used, cap: CAP }));
+  } catch (e) { res.status(200).json({ error: String(e), used: used, cap: CAP }); }
+}
+
+export async function estimateMealPhoto(img, mime, note, opts = {}) {
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key) return { error: 'ANTHROPIC_API_KEY env var is not set in Vercel' };
+  const ntoken = process.env.NOTION_TOKEN;
+  if (!opts.skipMeter) {
+    if (!ntoken) return { error: 'NOTION_TOKEN env var is not set in Vercel, so the daily meter cannot be checked' };
+    const day = todayWITA();
+    const meter = await readMeter(ntoken);
+    const used = (meter.date === day) ? meter.used : 0;
+    if (used >= CAP) return { error: 'Daily limit reached: ' + used + ' of ' + CAP + ' food photos today.', capped: true };
+    await writeMeter(ntoken, day, used + 1);
+  }
   const sys = "You are a nutrition estimator for a personal diet tracker. You are given ONE photo of food or drink" +
     (note ? (" plus a note from the user: \"" + note + "\".") : ".") +
-    " Identify the item and estimate its calories and macronutrients for the portion shown. Respond with ONLY a" +
-    " compact JSON object and nothing else, no markdown, no code fences:" +
-    " {\"food\":\"short name\",\"kcal\":<integer>,\"protein\":<grams integer>,\"fat\":<grams integer>,\"carbs\":<grams integer>}." +
-    " Always give your single best estimate even if uncertain.";
-
-  try {
-    const r = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({
-        model: 'claude-haiku-4-5-20251001',
-        max_tokens: 400,
-        system: sys,
-        messages: [{
-          role: 'user',
-          content: [
-            { type: 'image', source: { type: 'base64', media_type: mime, data: img } },
-            { type: 'text', text: 'Estimate this food or drink. Reply with JSON only.' }
-          ]
-        }]
-      })
-    });
-    const d = await r.json();
-    if (d.error) { res.status(200).json({ error: (d.error.message || 'vision error'), used: used, cap: CAP }); return; }
-    const text = (d.content && d.content[0] && d.content[0].text) ? d.content[0].text : '';
-    const m = text.match(/\{[\s\S]*\}/);
-    let out; try { out = JSON.parse(m ? m[0] : text); } catch (e) { out = null; }
-    if (!out) { res.status(200).json({ error: 'could not read estimate', raw: text.slice(0, 200), used: used, cap: CAP }); return; }
-    res.status(200).json({
-      food: String(out.food || 'Food').slice(0, 60),
-      kcal: Math.round(+out.kcal || 0),
-      protein: Math.round(+out.protein || 0),
-      fat: Math.round(+out.fat || 0),
-      carbs: Math.round(+out.carbs || 0),
-      used: used, cap: CAP
-    });
-  } catch (e) { res.status(200).json({ error: String(e), used: used, cap: CAP }); }
+    " Identify the item and estimate calories and nutrients for the portion shown. Respond with ONLY compact JSON:" +
+    " {\"food\":\"short name\",\"kcal\":0,\"protein\":0,\"fat\":0,\"carbs\":0,\"fiber\":0,\"sugar\":0,\"sodium\":0,\"iron\":0,\"calcium\":0,\"vitaminC\":0,\"vitaminD\":0}." +
+    " Grams for protein/fat/carbs/fiber/sugar. Sodium/calcium/vitaminC in mg. Iron and vitaminD in mcg if you can, else 0." +
+    " Always give your single best estimate even if uncertain. Estimates, not lab values.";
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model: 'claude-haiku-4-5-20251001',
+      max_tokens: 500,
+      system: sys,
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'image', source: { type: 'base64', media_type: mime || 'image/jpeg', data: img } },
+          { type: 'text', text: 'Estimate this food or drink. Reply with JSON only.' }
+        ]
+      }]
+    })
+  });
+  const d = await r.json();
+  if (d.error) return { error: d.error.message || 'vision error' };
+  const text = (d.content && d.content[0] && d.content[0].text) ? d.content[0].text : '';
+  const m = text.match(/\{[\s\S]*\}/);
+  let out; try { out = JSON.parse(m ? m[0] : text); } catch (e) { out = null; }
+  if (!out) return { error: 'could not read estimate' };
+  const n = (v) => Math.round(+v || 0);
+  return {
+    food: String(out.food || 'Food').slice(0, 60),
+    kcal: n(out.kcal), protein: n(out.protein), fat: n(out.fat), carbs: n(out.carbs),
+    fiber: n(out.fiber), sugar: n(out.sugar), sodium: n(out.sodium),
+    iron: n(out.iron), calcium: n(out.calcium), vitaminC: n(out.vitaminC), vitaminD: n(out.vitaminD),
+  };
 }

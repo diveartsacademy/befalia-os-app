@@ -1,11 +1,7 @@
-/* food-panel.js — Meals (14 Dec 2026).
-   ---------------------------------------------------------------------------
-   A meal is a still photo, a time, a note and tags. The photo is chosen with
-   a file input (accept=image/*), resized on this device to about 1600 px on
-   the long edge, and saved as a JPEG. A Live Photo video is refused. The
-   still is kept in a private Notion database named Meals, created on the
-   first save. Nothing here estimates calories, and this file holds no key.
-   Private mode blurs the photos.
+/* food-panel.js — Meals, diet and calories in one log.
+   A meal is a still photo, a time, a note and tags. The server estimates
+   calories and nutrients from the photo. History has week, month and year.
+   This file holds no key. Private mode blurs the photos.
    --------------------------------------------------------------------------- */
 (function () {
   'use strict';
@@ -17,7 +13,7 @@
     'image/jpeg': 1, 'image/jpg': 1, 'image/pjpeg': 1, 'image/png': 1, 'image/webp': 1,
     'image/gif': 1, 'image/heic': 1, 'image/heif': 1, 'image/bmp': 1, 'image/avif': 1
   };
-  var S = { data: null, err: '', loading: false, msg: '', saving: false, day: '', draft: emptyDraft() };
+  var S = { data: null, err: '', loading: false, msg: '', saving: false, day: '', range: 'week', history: null, draft: emptyDraft() };
 
   function emptyDraft() { return { when: '', note: '', tags: '', preview: '' }; }
   function headers() { return (typeof osHeaders === 'function') ? osHeaders() : { 'Content-Type': 'application/json' }; }
@@ -105,7 +101,8 @@
         '#food-root textarea.fld{min-height:74px;resize:vertical;}',
         '#food-root .food-chips{display:flex;flex-wrap:wrap;gap:6px;}',
         '#food-root .gold-btn:disabled,#food-root .gold-btn[disabled]{opacity:.45;cursor:not-allowed;filter:none;transform:none;box-shadow:none;}',
-        '#food-root .food-preview{margin-top:8px;}'
+        '#food-root .food-preview{margin-top:8px;}',
+        '#food-root .food-nut{margin-top:6px;font-size:12.5px;color:var(--aquasoft);}'
       ].join('\n');
       document.head.appendChild(s);
     } catch (e) {}
@@ -138,10 +135,20 @@
       ? shot(src, 'Meal photo')
       : '<div class="note-hint">Photo link is not here. Refresh to load it again.</div>';
     var tags = (m.tags || []).map(function (t) { return '<span class="food-tag">' + esc(t) + '</span>'; }).join('');
+    var nut = '';
+    if (m.kcal != null) {
+      nut = '<div class="food-nut">' + esc(m.food || 'Meal') + ' · ' + esc(String(m.kcal)) + ' kcal'
+        + ' · P' + esc(String(m.protein || 0)) + ' F' + esc(String(m.fat || 0)) + ' C' + esc(String(m.carbs || 0))
+        + (m.fiber != null ? ' · fiber ' + esc(String(m.fiber)) + 'g' : '')
+        + (m.sugar != null ? ' · sugar ' + esc(String(m.sugar)) + 'g' : '')
+        + (m.sodium != null ? ' · sodium ' + esc(String(m.sodium)) + 'mg' : '')
+        + '</div>';
+    }
     var open = https(m.url) ? '<div class="foot"><a href="' + esc(https(m.url)) + '" target="_blank" rel="noopener">Open in Notion</a></div>' : '';
     return '<article class="food-meal">' + img
       + '<div class="food-time">' + esc(m.time || '') + (m.time ? ' WITA' : '') + '</div>'
       + (m.note ? '<p class="food-note">' + esc(m.note) + '</p>' : '')
+      + nut
       + (tags ? '<div class="food-tags">' + tags + '</div>' : '')
       + open + '</article>';
   }
@@ -169,8 +176,16 @@
     var meals = d.meals || [];
     var when = S.draft.when || defaultWhen(d);
     var html = '';
-    html += '<div class="card" data-no-tools><h2><span class="ic">🍽️</span>Meals</h2>'
-      + '<div class="blurb">A photo, the time, a note and tags. The photo is resized on this device. Nothing here estimates calories.</div>'
+    var tot = d.totals || {};
+    var hist = S.history || d.history;
+    html += '<div class="card" data-no-tools><h2><span class="ic">🍽️</span>Meals · Diet &amp; Calories</h2>'
+      + '<div class="blurb">Snap or upload a meal. The photo is resized on this device. The server estimates calories and nutrients. This is the one food log.</div>'
+      + (tot.kcal ? '<div class="stat-grid"><div class="stat-tile"><div class="stat-num">' + esc(String(Math.round(tot.kcal))) + '</div><div class="stat-lab">kcal today</div></div><div class="stat-tile"><div class="stat-num">' + esc(String(Math.round(tot.protein || 0))) + '</div><div class="stat-lab">protein g</div></div><div class="stat-tile"><div class="stat-num">' + esc(String(Math.round(tot.fiber || 0))) + '</div><div class="stat-lab">fiber g</div></div><div class="stat-tile"><div class="stat-num">' + esc(String(Math.round(tot.sugar || 0))) + '</div><div class="stat-lab">sugar g</div></div></div>' : '')
+      + '<div class="food-chips" style="margin:8px 0"><button class="food-chip" type="button" data-act="range" data-range="week">Week</button><button class="food-chip" type="button" data-act="range" data-range="month">Month</button><button class="food-chip" type="button" data-act="range" data-range="year">Year</button></div>'
+      + (hist ? '<div class="note-hint">' + esc(hist.range) + ': ' + esc(String(hist.totals && hist.totals.meals || 0)) + ' meals · ' + esc(String(Math.round((hist.totals && hist.totals.kcal) || 0))) + ' kcal. '
+        + ((hist.add && hist.add.length) ? 'Add more ' + hist.add.join(', ') + '. ' : '')
+        + ((hist.reduce && hist.reduce.length) ? 'Ease back on ' + hist.reduce.join(', ') + '.' : '')
+        + '</div>' : '')
       + weekHtml(d.week)
       + '<h3 style="margin:0 0 4px;font-size:15px">' + esc(d.heading || '') + '</h3>'
       + (meals.length ? meals.map(mealHtml).join('') : '<div class="note-hint">Nothing logged for this day.</div>')
@@ -179,9 +194,10 @@
       + (db ? '<a href="' + esc(db) + '" target="_blank" rel="noopener">Meals in Notion →</a>' : '')
       + '</div></div>';
     html += '<div class="card" data-no-tools><h2><span class="ic">＋</span>Log a meal</h2>'
-      + '<div class="blurb">Still photo only. A Live Photo video is not kept.</div>'
+      + '<div class="blurb">Still photo only. A Live Photo video is not kept. Estimates are approximate, not lab values.</div>'
       + '<div class="food-form">'
       + '<label>Photo<input id="food-file" type="file" accept="image/*"></label>'
+      + '<label>Camera<input id="food-cam" type="file" accept="image/*" capture="environment"></label>'
       + (S.draft.preview ? '<div class="food-preview">' + shot(S.draft.preview, 'Photo to save') + '</div>' : '')
       + '<label>Time<input class="fld" id="food-when" type="datetime-local" value="' + esc(when) + '"></label>'
       + '<label>Note<textarea class="fld" id="food-note" rows="2" maxlength="1000" placeholder="Optional">' + esc(S.draft.note || '') + '</textarea></label>'
@@ -275,14 +291,15 @@
     var when = S.draft.when || defaultWhen(S.data);
     if (!when) { S.msg = 'Choose a time.'; draw(); return; }
     S.saving = true;
-    S.msg = 'Saving the photo…';
+    S.msg = 'Saving the photo and estimating nutrients…';
     draw();
     post({ action: 'meal', when: when, note: S.draft.note, tags: S.draft.tags, photo: S.draft.preview }).then(function (x) {
       S.saving = false;
       if (!x.j.ok) { S.msg = x.j.error || 'Not saved.'; draw(); return; }
       S.draft = emptyDraft();
-      toast('Meal saved', true);
+      toast(x.j.estimate && x.j.estimate.kcal != null ? ('Meal saved · ' + x.j.estimate.kcal + ' kcal') : 'Meal saved', true);
       applyView(x.j);
+      loadHistory(S.range);
     }).catch(function (e) {
       S.saving = false;
       if (e && e.message === 'key') return;
@@ -307,6 +324,7 @@
     var act = b.getAttribute('data-act');
     if (act === 'refresh') { load(S.day || (S.data && S.data.day) || ''); return; }
     if (act === 'save') { save(); return; }
+    if (act === 'range') { S.range = b.getAttribute('data-range') || 'week'; loadHistory(S.range); return; }
     if (act === 'tag') { addTag(b.getAttribute('data-tag')); return; }
     if (act === 'reveal') {
       var sec = b.closest('.sensitive');
@@ -323,7 +341,7 @@
 
   function onChange(e) {
     var t = e.target;
-    if (!t || t.id !== 'food-file') return;
+    if (!t || (t.id !== 'food-file' && t.id !== 'food-cam')) return;
     var file = t.files && t.files[0];
     t.value = '';
     onFile(file);
@@ -356,12 +374,19 @@
       S.day = x.j.day || S.day;
       S.err = '';
       draw();
+      loadHistory(S.range);
     }).catch(function (e) {
       S.loading = false;
       if (e && e.message === 'key') return;
       S.err = 'Could not load. Try Refresh.';
       if (!S.data) draw();
     });
+  }
+
+  function loadHistory(range) {
+    post({ action: 'history', range: range || 'week' }).then(function (x) {
+      if (x.j && x.j.history) { S.history = x.j.history; draw(); }
+    }).catch(function () {});
   }
 
   window.foodOpen = function () {
