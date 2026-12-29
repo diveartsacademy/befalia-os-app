@@ -13,6 +13,7 @@ import { requireKey } from './_auth.js';
 import { loadArchive } from './_archive.js';
 import { logPacks, packCall } from './_todo-pack.js';
 import { todayCounts } from './_todo-today.js';
+import remindersHandler, { isRemindersRequest, isSiriRequest } from './_reminders-route.js';
 import {
   DAILY_AREA, DAILY_ORDER_BASE, DAILY_SECTION, dailyRetiredNotes, newDailyId, parseDaily, planDaily, stripDailyCopyPatch,
 } from './_daily.js';
@@ -372,6 +373,9 @@ function dailyPayload(ran) {
 }
 
 export default async function handler(req, res) {
+  // Shortcut sync and Siri share this function. Hobby allows 12, and the app
+  // is already at 12. The ingest key is checked inside that handler.
+  if (isRemindersRequest(req) || isSiriRequest(req)) return remindersHandler(req, res);
   // GET is a free health check, like GET /api/vision. It proves the token can
   // read the Tasks database and returns counts only: no task names, notes or
   // dates. It exists so the To-Do can be verified on a deployment without
