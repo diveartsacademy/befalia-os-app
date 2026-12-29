@@ -6,21 +6,29 @@
    Direction is one way only. Accounting and Befa-only columns are
    never written.
 
-   Match key: INV No. + Name + Course. A second course on the same
-   invoice is appended; an existing row's course is never overwritten.
+   Match key: the DAA invoice / student ID is primary. Name is only a
+   fallback for legacy rows that have no ID. Names are compared after
+   case, whitespace, punctuation and middle-name normalisation.
+   A second course on the same invoice is appended; an existing row's
+   course is never overwritten.
    A blank Input Data value is never written over a non-blank cell.
-   Status is written in the 2. STUDENTS vocabulary only:
-   COMPLETED, In Progress, Not Started yet, Not Passed.
-   A dest value that already maps to the same bucket is left alone.
+   Status uses the 2. STUDENTS vocabulary. "Course Done - Waiting for
+   Certificate" stays a waiting-for-certificate value, not COMPLETED.
+   A completed dest status is never downgraded; the row is flagged.
    Cancelled Input Data courses stay matched; their status is not written.
    Unknown statuses are not written and are listed in the dry run.
    A cell whose dropdown rejects the value is skipped. One bad cell
    does not abort the run.
+   Photoshoots, performances, talent and events are in scope, because
+   2. STUDENTS already stores them. Equipment and costume rentals are not.
+   The legacy Input Data block (rows 75-105, shifted service columns)
+   is not matched and dest rows that belong to it are not flagged.
    Rows with no Input Data match are kept and flagged
    "Not in Input Data". Nothing is deleted.
 
    syncStudentsDryRun()  writes nothing; prints a compact summary
    syncStudentsNow()     applies the diff
+   listMirrorDuplicates()  lists duplicate dest rows; deletes nothing
    installStudentsMirror()  time trigger every 15 minutes
 
    Deploy: paste into "DAA Instructor - scripts", run
@@ -30,14 +38,28 @@
 var MIRROR_BOOK_ID = '1Hv6_w--b8-2HzxbF-b7hmOHpDx4Cv5Kx3gmimNcW7dU';
 var MIRROR_TAB = '2. STUDENTS';
 var MIRROR_HEAD = 5;
+var MIRROR_LEGACY_START = 75;
+var MIRROR_LEGACY_END = 105;
 var MIRROR_NOTE = 'MIRRORED from ADMIN Input Data. Do not edit Status, Name, INV No., Course, session dates or certificate status here. Edit Input Data. Accounting columns stay yours.';
 var MIRROR_PROTECT = 'Mirrored from Input Data';
+var MIRROR_WAIT = 'course done, waiting for certificate';
+var MIRROR_DOWNGRADE = 'Status downgrade blocked';
 
 function mirStr_(v) { return String(v == null ? '' : v).trim(); }
 function mirNorm_(v) { return mirStr_(v).toLowerCase().replace(/\s+/g, ' '); }
-function mirName_(v) { return mirNorm_(v).replace(/\./g, ''); }
+function mirName_(v) {
+  return mirNorm_(v).replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function mirNameMatch_(a, b) {
+  var x = mirName_(a), y = mirName_(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  var xt = x.split(' '), yt = y.split(' ');
+  if (xt[0] !== yt[0]) return false;
+  if (xt.length === 1 || yt.length === 1) return true;
+  return xt[xt.length - 1] === yt[yt.length - 1];
+}
 function mirCourse_(v) { return mirNorm_(String(v == null ? '' : v).split('\n')[0]); }
-function mirKey_(inv, name, course) { return mirNorm_(inv) + '|' + mirName_(name) + '|' + mirCourse_(course); }
 function mirCourseMatch_(a, b) {
   var x = mirCourse_(a), y = mirCourse_(b);
   if (!x || !y) return false;
@@ -45,6 +67,15 @@ function mirCourseMatch_(a, b) {
   var short = x.length < y.length ? x : y, long = x.length < y.length ? y : x;
   return short.length >= 12 && long.indexOf(short) === 0;
 }
+function mirId_(v) {
+  var s = mirNorm_(v);
+  if (!s || s === 'true' || s === 'false') return '';
+  var legacy = s.match(/^(\d+)\s*\/\s*\d{4}$/);
+  if (legacy) return legacy[1];
+  if (/^daa[a-z0-9-]+$/.test(s) || /^\d+$/.test(s)) return s;
+  return s;
+}
+function mirHasId_(v) { return !!mirId_(v); }
 
 function mirIsAccounting_(header) {
   var t = mirStr_(header).replace(/\s+/g, ' ');
@@ -56,36 +87,70 @@ function mirIsMirrored_(header) {
   return /^(status|name|student id|whatsapp|e-mail|date of 1st course|inv no\.?|course|date|location|session)/i.test(t)
     || /certificate|e-card|passing|pass the course|assign code/i.test(t);
 }
+function mirServiceOk_(type) {
+  return /^(class\s*&\s*course|photoshoot\s*&\s*video shoot|talent|special workshop\s*\/\s*event|performance|aquarium experience|e-learning for students)$/i.test(mirStr_(type));
+}
+function mirKnownType_(type) {
+  return /^(class\s*&\s*course|photoshoot\s*&\s*video shoot|talent|special workshop\s*\/\s*event|performance|aquarium experience|e-learning for students|equipment product|costume rental|service type)$/i.test(mirStr_(type));
+}
+function mirStatusWord_(v) {
+  return /^(done\b|completed|in progress|not started|not passed|waiting|cancelled|course done|scheduled)/i.test(mirStr_(v));
+}
 
-/* 2. STUDENTS Status dropdown: In Progress, Not Passed, COMPLETED, Not Started yet. */
+/* Dest vocabulary. Waiting for certificate is its own bucket, not COMPLETED. */
 function mirBucket_(v) {
   var s = mirNorm_(v);
   if (!s) return '';
   if (/^cancelled\b/.test(s)) return 'cancelled';
   if (/not passed|failed/.test(s)) return 'Not Passed';
-  if (/^done\b|completed|certified|course done/.test(s)) return 'COMPLETED';
+  if (/course done|waiting for certificate/.test(s)) return 'wait';
+  if (/^done\b|completed|certified/.test(s)) return 'COMPLETED';
   if (/in progress|scheduled|ongoing|\d+\s*\/\s*\d+\s+pool done/.test(s)) return 'In Progress';
   if (/not started|registered|waiting/.test(s)) return 'Not Started yet';
   return '';
+}
+function mirRank_(bucket) {
+  if (bucket === 'COMPLETED') return 3;
+  if (bucket === 'wait') return 2;
+  if (bucket === 'In Progress') return 1;
+  if (bucket === 'Not Started yet' || bucket === 'Not Passed') return 0;
+  return -1;
+}
+function mirWriteStatus_(bucket) {
+  if (bucket === 'wait') return MIRROR_WAIT;
+  if (bucket === 'cancelled' || !bucket) return '';
+  return bucket;
 }
 
 function mirBefa_(v) {
   var s = mirNorm_(v);
   return s === 'befalia' || s === 'befaliaa@gmail.com' || /^befalia\b/.test(s);
 }
-
 function mirNamed_(invoice, name) {
-  var inv = mirNorm_(invoice), nm = mirName_(name);
+  var inv = mirId_(invoice), nm = mirName_(name);
   return (inv === '265' && nm === 'meiske')
-    || (inv === 'daadec26-2' && nm === 'enti wijayanti')
-    || (inv === 'daadec26-4' && nm === 'chitra nurkhansa wiravatni');
+    || (inv === 'daadec26-2' && mirNameMatch_(name, 'Enti Wijayanti'))
+    || (inv === 'daadec26-4' && mirNameMatch_(name, 'Chitra Nurkhansa Wiravatni'));
 }
 
-function mirInputBlocks_() {
+function mirLegacyLayout_(row) {
+  var slots = [9, 18, 26, 34];
+  for (var i = 0; i < slots.length; i++) {
+    var type = mirStr_(row[slots[i]]);
+    if (type && !mirKnownType_(type) && mirStatusWord_(type)) return true;
+  }
+  return false;
+}
+function mirLegacyRow_(rowNo, row) {
+  if (rowNo >= MIRROR_LEGACY_START && rowNo <= MIRROR_LEGACY_END) return true;
+  return mirLegacyLayout_(row);
+}
+
+function mirInputScan_() {
   var sh = SpreadsheetApp.openById(typeof SS_ADMIN !== 'undefined' && SS_ADMIN ? SS_ADMIN : '15GDdEz7laGpMU8mpPSCRAyRio7AEqBySAkPxfoQCXxY').getSheetByName('Input Data');
   var last = sh.getLastRow();
   var vals = sh.getRange(1, 1, last, Math.max(sh.getLastColumn(), 38)).getDisplayValues();
-  var blocks = [];
+  var blocks = [], legacy = [];
   var services = [
     { n: 1, type: 9, status: 10, instr: 11, course: 12 },
     { n: 2, type: 18, status: 19, instr: 20, course: 21 },
@@ -96,10 +161,14 @@ function mirInputBlocks_() {
     var rowNo = r + 1;
     var invoice = mirStr_(vals[r][1]), name = mirStr_(vals[r][3]);
     if (!invoice || !name) continue;
+    if (mirLegacyRow_(rowNo, vals[r])) {
+      legacy.push({ invoice: invoice, name: name, id: mirId_(invoice) });
+      continue;
+    }
     var named = mirNamed_(invoice, name);
     var rowBefa = named || mirBefa_(vals[r][11]);
     services.forEach(function(sv) {
-      if (!/^class\s*&\s*course$/i.test(mirStr_(vals[r][sv.type]))) return;
+      if (!mirServiceOk_(vals[r][sv.type])) return;
       var course = mirStr_(vals[r][sv.course]);
       if (!course) return;
       var instr = mirStr_(vals[r][sv.instr]) || mirStr_(vals[r][11]);
@@ -110,14 +179,14 @@ function mirInputBlocks_() {
       blocks.push({
         row_no: rowNo, invoice: invoice, name: name, course: course,
         whatsapp: mirStr_(vals[r][4]), email: mirStr_(vals[r][5]),
-        status: bucket && bucket !== 'cancelled' ? bucket : '',
+        status: mirWriteStatus_(bucket),
         raw: raw, bucket: bucket, cancelled: bucket === 'cancelled',
         unknown: !!raw && !bucket,
-        key: mirKey_(invoice, name, course)
+        id: mirId_(invoice)
       });
     });
   }
-  return blocks;
+  return { blocks: blocks, legacy: legacy };
 }
 
 function mirStudentBlocks_(vals) {
@@ -130,7 +199,7 @@ function mirStudentBlocks_(vals) {
       start: i + 1, end: end,
       status: mirStr_(vals[i][0]), name: mirStr_(vals[i][1]),
       invoice: mirStr_(vals[i][6]), course: mirStr_(vals[i][7]),
-      key: mirKey_(vals[i][6], vals[i][1], vals[i][7])
+      id: mirId_(vals[i][6])
     });
     i = end - 1;
   }
@@ -139,12 +208,27 @@ function mirStudentBlocks_(vals) {
 
 function mirFindDest_(dest, used, src) {
   var i, d;
+  if (src.id) {
+    for (i = 0; i < dest.length; i++) {
+      d = dest[i];
+      if (used[d.start] || d.id !== src.id) continue;
+      if (mirCourseMatch_(d.course, src.course)) return d;
+    }
+  }
   for (i = 0; i < dest.length; i++) {
     d = dest[i];
-    if (used[d.start]) continue;
-    if (mirNorm_(d.invoice) === mirNorm_(src.invoice) && mirName_(d.name) === mirName_(src.name) && mirCourseMatch_(d.course, src.course)) return d;
+    if (used[d.start] || d.id) continue;
+    if (mirNameMatch_(d.name, src.name) && mirCourseMatch_(d.course, src.course)) return d;
   }
   return null;
+}
+
+function mirLegacyDest_(d, legacy) {
+  for (var i = 0; i < legacy.length; i++) {
+    if (d.id && legacy[i].id && d.id === legacy[i].id) return true;
+    if (!d.id && mirNameMatch_(d.name, legacy[i].name)) return true;
+  }
+  return false;
 }
 
 function mirMaybeChange_(changes, col, header, from, to) {
@@ -159,8 +243,19 @@ function mirAllows_(sh, row, col, value) {
     if (!rule) return { ok: true, value: value };
     if (rule.getCriteriaType() !== SpreadsheetApp.DataValidationCriteria.VALUE_IN_LIST) return { ok: true, value: value };
     var opts = rule.getCriteriaValues()[0] || [];
-    for (var i = 0; i < opts.length; i++) {
+    var i;
+    for (i = 0; i < opts.length; i++) {
       if (mirNorm_(opts[i]) === mirNorm_(value)) return { ok: true, value: mirStr_(opts[i]) };
+    }
+    if (mirBucket_(value) === 'wait') {
+      for (i = 0; i < opts.length; i++) {
+        if (mirBucket_(opts[i]) === 'wait') return { ok: true, value: mirStr_(opts[i]) };
+      }
+    }
+    if (mirBucket_(value) === 'COMPLETED') {
+      for (i = 0; i < opts.length; i++) {
+        if (mirBucket_(opts[i]) === 'COMPLETED') return { ok: true, value: mirStr_(opts[i]) };
+      }
     }
     return { ok: false, reason: 'validation rejects "' + value + '"' };
   } catch (e) {
@@ -169,17 +264,18 @@ function mirAllows_(sh, row, col, value) {
 }
 
 function mirPlan_(dry) {
-  var src = mirInputBlocks_();
+  var scan = mirInputScan_();
+  var src = scan.blocks;
   var book = SpreadsheetApp.openById(MIRROR_BOOK_ID);
   var sh = book.getSheetByName(MIRROR_TAB);
   var last = Math.max(sh.getLastRow(), MIRROR_HEAD);
-  var width = Math.max(sh.getLastColumn(), 52);
+  var width = Math.max(sh.getLastColumn(), 53);
   var vals = sh.getRange(1, 1, last, width).getDisplayValues();
   var headers = vals[MIRROR_HEAD - 1] || [];
   var dest = mirStudentBlocks_(vals);
   var used = {};
   var matched = {};
-  var updates = [], adds = [], flags = [], skipped = [];
+  var updates = [], adds = [], flags = [], skipped = [], downgrades = [];
   src.forEach(function(s, si) {
     var d = mirFindDest_(dest, used, s);
     if (!d) return;
@@ -187,13 +283,9 @@ function mirPlan_(dry) {
     matched[si] = d;
   });
   src.forEach(function(s, si) {
-    if (matched[si]) return;
-    var leftSrc = src.filter(function(o, oi) {
-      return !matched[oi] && mirNorm_(o.invoice) === mirNorm_(s.invoice) && mirName_(o.name) === mirName_(s.name);
-    });
-    var leftDest = dest.filter(function(d) {
-      return !used[d.start] && mirNorm_(d.invoice) === mirNorm_(s.invoice) && mirName_(d.name) === mirName_(s.name);
-    });
+    if (matched[si] || !s.id) return;
+    var leftSrc = src.filter(function(o, oi) { return !matched[oi] && o.id === s.id; });
+    var leftDest = dest.filter(function(d) { return !used[d.start] && d.id === s.id; });
     if (leftSrc.length === 1 && leftDest.length === 1) {
       used[leftDest[0].start] = true;
       matched[si] = leftDest[0];
@@ -204,12 +296,17 @@ function mirPlan_(dry) {
     if (s.unknown) skipped.push({ row: d ? d.start : 'append', column: 'Status', value: s.raw, reason: 'unknown status' });
     if (d) {
       var changes = [];
-      if (!s.cancelled && s.status && mirBucket_(d.status) !== s.bucket) {
-        var allow = mirAllows_(sh, d.start, 1, s.status);
-        if (allow.ok) mirMaybeChange_(changes, 1, 'Status', d.status, allow.value);
-        else skipped.push({ row: d.start, column: 'Status', value: s.status, reason: allow.reason });
+      var destBucket = mirBucket_(d.status);
+      if (!s.cancelled && s.bucket && destBucket !== s.bucket) {
+        if (mirRank_(destBucket) >= 3 && mirRank_(s.bucket) < 3) {
+          downgrades.push({ row: d.start, student: d.name, invoice: d.invoice, from: d.status, to: s.raw });
+        } else {
+          var want = mirWriteStatus_(s.bucket);
+          var allow = mirAllows_(sh, d.start, 1, want);
+          if (allow.ok) mirMaybeChange_(changes, 1, 'Status', d.status, allow.value);
+          else skipped.push({ row: d.start, column: 'Status', value: want, reason: allow.reason });
+        }
       }
-      mirMaybeChange_(changes, 2, 'Name', d.name, s.name);
       mirMaybeChange_(changes, 7, 'INV No.', d.invoice, s.invoice);
       var kept = [];
       changes.forEach(function(c) {
@@ -217,7 +314,7 @@ function mirPlan_(dry) {
         if (allow.ok) { c.to = allow.value; kept.push(c); }
         else skipped.push({ row: d.start, column: c.header, value: c.to, reason: allow.reason });
       });
-      if (kept.length) updates.push({ row: d.start, student: s.name, invoice: s.invoice, changes: kept });
+      if (kept.length) updates.push({ row: d.start, student: d.name, invoice: s.invoice, changes: kept });
     } else if (!s.cancelled) {
       var add = { row_no: s.row_no, invoice: s.invoice, name: s.name, course: s.course, whatsapp: s.whatsapp, email: s.email, status: '', raw: s.raw };
       if (s.status) {
@@ -229,22 +326,30 @@ function mirPlan_(dry) {
       adds.push(add);
     }
   });
+  var duplicates = [];
   dest.forEach(function(d) {
-    if (!used[d.start]) flags.push({ row: d.start, student: d.name, invoice: d.invoice, course: d.course });
+    if (used[d.start]) return;
+    if (mirLegacyDest_(d, scan.legacy)) return;
+    var twin = dest.filter(function(o) { return used[o.start] && d.id && o.id === d.id && mirCourseMatch_(o.course, d.course); })[0];
+    if (twin) {
+      duplicates.push({ row: d.start, keep: twin.start, student: d.name, invoice: d.invoice, course: d.course });
+      return;
+    }
+    flags.push({ row: d.start, student: d.name, invoice: d.invoice, course: d.course });
   });
   var accounting = [], mirrored = [];
   headers.forEach(function(h, i) {
     if (mirIsAccounting_(h)) accounting.push({ col: i + 1, header: mirStr_(h).replace(/\s+/g, ' ') });
     else if (mirIsMirrored_(h)) mirrored.push({ col: i + 1, header: mirStr_(h).replace(/\s+/g, ' ') });
   });
-  return { dry: !!dry, updates: updates, adds: adds, flags: flags, skipped: skipped, accounting: accounting, mirrored: mirrored, source: src.length, dest: dest.length };
+  return { dry: !!dry, updates: updates, adds: adds, flags: flags, skipped: skipped, downgrades: downgrades, duplicates: duplicates, accounting: accounting, mirrored: mirrored, source: src.length, dest: dest.length };
 }
 
 function mirSummary_(plan) {
   var lines = [];
   lines.push('DRY RUN 2. STUDENTS mirror');
   lines.push('source blocks ' + plan.source + ' · dest blocks ' + plan.dest);
-  lines.push('updates ' + plan.updates.length + ' · adds ' + plan.adds.length + ' · flags ' + plan.flags.length + ' · skipped ' + plan.skipped.length);
+  lines.push('updates ' + plan.updates.length + ' · adds ' + plan.adds.length + ' · flags ' + plan.flags.length + ' · skipped ' + plan.skipped.length + ' · downgrades ' + plan.downgrades.length + ' · duplicates ' + plan.duplicates.length);
   var changes = [];
   plan.updates.forEach(function(u) {
     u.changes.forEach(function(c) {
@@ -264,6 +369,14 @@ function mirSummary_(plan) {
   lines.push('skipped (validation/unknown): ' + plan.skipped.length);
   plan.skipped.forEach(function(s) {
     lines.push('skip · row ' + s.row + ' · ' + s.column + ' · "' + s.value + '" · ' + s.reason);
+  });
+  lines.push('downgrades blocked: ' + plan.downgrades.length);
+  plan.downgrades.forEach(function(d) {
+    lines.push('downgrade · row ' + d.row + ' · ' + d.student + ' · "' + d.from + '" kept; source "' + d.to + '"');
+  });
+  lines.push('duplicates (not deleted): ' + plan.duplicates.length);
+  plan.duplicates.forEach(function(d) {
+    lines.push('duplicate · row ' + d.row + ' · keep row ' + d.keep + ' · ' + d.student + ' / ' + d.invoice);
   });
   return lines.join('\n');
 }
@@ -313,6 +426,7 @@ function mirApply_(plan) {
   try {
     if (last > MIRROR_HEAD) sh.getRange(MIRROR_HEAD + 1, flagCol, last - MIRROR_HEAD, 1).clearContent();
     plan.flags.forEach(function(f) { mirWrite_(sh, f.row, flagCol, 'Not in Input Data', failures); });
+    plan.downgrades.forEach(function(d) { mirWrite_(sh, d.row, flagCol, MIRROR_DOWNGRADE, failures); });
     sh.getRange(4, 1).setNote(MIRROR_NOTE);
     mirProtect_(sh, headers, flagCol);
     SpreadsheetApp.flush();
@@ -321,6 +435,7 @@ function mirApply_(plan) {
   }
   plan.failures = failures;
   if (failures.length) Logger.log('mirror write failures: ' + JSON.stringify(failures));
+  if (plan.downgrades.length) Logger.log('mirror downgrades blocked: ' + JSON.stringify(plan.downgrades));
   return plan;
 }
 
@@ -337,6 +452,35 @@ function mirProtect_(sh, headers, flagCol) {
     p.setDescription(MIRROR_PROTECT);
     p.setWarningOnly(true);
   });
+}
+
+function listMirrorDuplicates() {
+  var sh = SpreadsheetApp.openById(MIRROR_BOOK_ID).getSheetByName(MIRROR_TAB);
+  var last = Math.max(sh.getLastRow(), MIRROR_HEAD);
+  var vals = sh.getRange(1, 1, last, Math.max(sh.getLastColumn(), 8)).getDisplayValues();
+  var dest = mirStudentBlocks_(vals);
+  var groups = {};
+  dest.forEach(function(d) {
+    if (!d.id) return;
+    var key = d.id + '|' + mirCourse_(d.course);
+    (groups[key] = groups[key] || []).push(d);
+  });
+  var dups = [];
+  Object.keys(groups).forEach(function(key) {
+    if (groups[key].length < 2) return;
+    dups.push({
+      id: groups[key][0].id,
+      course: groups[key][0].course,
+      rows: groups[key].map(function(d) { return { row: d.start, name: d.name, status: d.status }; })
+    });
+  });
+  var lines = ['DUPLICATE 2. STUDENTS rows (not deleted): ' + dups.length];
+  dups.forEach(function(g) {
+    lines.push(g.id + ' · ' + g.course + ' · ' + g.rows.map(function(r) { return 'row ' + r.row + ' ' + r.name; }).join(' | '));
+  });
+  var summary = lines.join('\n');
+  Logger.log(summary);
+  return { ok: true, dry: true, duplicates: dups, summary: summary };
 }
 
 function syncStudentsDryRun() {

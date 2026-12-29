@@ -106,7 +106,7 @@ t('dry-run reports updates, adds and unmatched rows without writing', () => {
 
 t('sync writes status and flags unmatched rows, never Price', () => {
   now();
-  assert.equal(studSh.rows[5][0], 'COMPLETED');
+  assert.equal(studSh.rows[5][0], 'course done, waiting for certificate');
   assert.equal(studSh.rows[5][11], 'Rp2,750,000', 'accounting Price is left alone');
   assert.equal(studSh.rows[6][1], 'Ghost Student', 'unmatched row is not deleted');
 });
@@ -252,6 +252,112 @@ t('a lone spelling drift on invoice + name still matches, a second course does n
   assert.equal(plan.adds.length, 0);
   assert.equal(plan.flags.length, 0);
   assert.equal(destSh.rows[5][7], 'Mermaid Course - Adult - Avanced Open Water - PADI Advanced Mermaid 1D');
+});
+
+function localMirror(inputRows, destRows) {
+  const inputSh = sheet(inputRows);
+  const destSh = sheet(destRows);
+  const local = vm.createContext({
+    console,
+    SpreadsheetApp: {
+      openById: () => ({ getSheetByName: (n) => n === 'Input Data' ? inputSh : destSh }),
+      flush() {},
+      ProtectionType: { RANGE: 'RANGE' },
+      DataValidationCriteria: { VALUE_IN_LIST: 'VALUE_IN_LIST' },
+    },
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    ScriptApp: { getProjectTriggers: () => [], deleteTrigger() {}, newTrigger: () => ({ timeBased: () => ({ everyMinutes: () => ({ create() {} }) }) }) },
+    Logger: { log() {} },
+  });
+  vm.runInContext('var SS_ADMIN = "ADMIN";', local);
+  vm.runInContext(fs.readFileSync(new URL('../apps-script/daa-instructor/MirrorStudents.gs', import.meta.url), 'utf8'), local);
+  return { inputSh, destSh, dry: vm.runInContext('syncStudentsDryRun', local), dups: vm.runInContext('listMirrorDuplicates', local) };
+}
+function inputBook(rows) {
+  const book = [[], [], [], [], ['Payment', 'Invoice No', '', 'Full Name', '', '', '', '', '', 'SERVICE TYPE', 'Status', 'Instructor', 'Item']];
+  rows.forEach((r) => { while (book.length < r.row - 1) book.push([]); book[r.row - 1] = r.cells; });
+  return book;
+}
+const destHead = [[], [], [], [], ['Status', 'Name', 'Student ID', 'Whatsapp', 'E-mail', 'Date of 1st course', 'INV No.', 'Course']];
+
+t('invoice ID matches even when the dest name differs', () => {
+  const m = localMirror(
+    inputBook([{ row: 460, cells: ['PAID', 'DAASEP26-4', '', 'Swastika Exodian Florentina', '', '', '', '', '', 'Class & Course', 'Scheduled, In Progress', 'Befalia', 'PADI Mermaid Instructor'] }]),
+    destHead.concat([['Not Started yet', 'Swastika Exodia Florentina', '', '', '', '', 'DAASEP26-4', 'PADI Mermaid Instructor']]),
+  );
+  const plan = m.dry();
+  assert.equal(plan.adds.length, 0);
+  assert.equal(plan.flags.length, 0);
+  assert.ok(plan.updates.some((u) => u.row === 6 && u.changes.some((c) => c.header === 'Status' && c.to === 'In Progress')));
+});
+
+t('a shorter dest name matches the same invoice and is listed as a duplicate when both rows exist', () => {
+  const m = localMirror(
+    inputBook([{ row: 466, cells: ['PAID', 'DAAOCT26-3', '', 'Delphine Putri Oka', '', '', '', '', '', 'Class & Course', 'DONE', 'Befalia', 'Regular Training'] }]),
+    destHead.concat([
+      ['done (certificate issued-if required)', 'Delphine', '', '', '', '', 'DAAOCT26-3', 'Regular Training'],
+      ['COMPLETED', 'Delphine Putri Oka', '', '', '', '', 'DAAOCT26-3', 'Regular Training'],
+    ]),
+  );
+  const plan = m.dry();
+  assert.equal(plan.adds.length, 0);
+  const dups = m.dups();
+  assert.equal(dups.duplicates.length, 1);
+  assert.equal(dups.duplicates[0].rows.length, 2);
+  assert.match(dups.summary, /not deleted/);
+  assert.equal(plan.duplicates.length, 1);
+  assert.equal(plan.flags.length, 0);
+});
+
+t('Anik matches Holly when the invoice ID matches', () => {
+  const m = localMirror(
+    inputBook([{ row: 470, cells: ['PAID', 'DAAOCT26-7', 'Anik - Bali Kids Party', 'Holly Sian Truszkowska', '', '', '', '', '', 'Talent', 'Scheduled, In Progress', 'Befaliaa@gmail.com', 'Mermaid Birthday Party'] }]),
+    destHead.concat([['done (certificate issued-if required)', 'Anik - Bali Kids Party', '', '', '', '', 'DAAOCT26-7', 'Mermaid Birthday Party']]),
+  );
+  const plan = m.dry();
+  assert.equal(plan.adds.length, 0);
+  assert.equal(plan.flags.length, 0);
+});
+
+t('a completed dest status is not downgraded', () => {
+  const m = localMirror(
+    inputBook([{ row: 448, cells: ['PAID', 'DAAJUN26-26', '', 'Laura Elizabeth Fitzallen', '', '', '', '', '', 'Class & Course', 'Scheduled, In Progress', 'Befalia', 'Advanced Mermaid 2D'] }]),
+    destHead.concat([['done (certificate issued-if required)', 'Laura Elizabeth Fitzallen', '', '', '', '', 'DAAJUN26-26', 'Advanced Mermaid 2D']]),
+  );
+  const plan = m.dry();
+  assert.equal(plan.downgrades.length, 1);
+  assert.equal(plan.updates.some((u) => u.changes.some((c) => c.header === 'Status')), false);
+  assert.match(plan.summary, /downgrades blocked: 1/);
+});
+
+t('a photoshoot dest row is not flagged when Input Data has that service', () => {
+  const m = localMirror(
+    inputBook([{ row: 420, cells: ['PAID', 'DAAMAY26-5', '', 'Katie Mcdermott', '', '', '', '', '', 'Aquarium Experience', 'DONE', 'Befalia', 'Aquarium Performance'] }]),
+    destHead.concat([['COMPLETED', 'Katie Mcdermott', '', '', '', '', 'DAAMAY26-5', 'Aquarium Performance']]),
+  );
+  const plan = m.dry();
+  assert.equal(plan.flags.length, 0);
+  assert.equal(plan.adds.length, 0);
+});
+
+t('legacy Input Data rows 75-105 are not matched and their dest rows are not flagged', () => {
+  const rows = inputBook([{ row: 80, cells: ['PAID', '75', '', 'Waameeka Samuel', '', '', '', '', '', 'Class & Course', 'DONE', '', 'PADI Mermaid'] }]);
+  const m = localMirror(rows, destHead.concat([['COMPLETED', 'Waameeka Samuel', '', '', '', '', '75', 'PADI Mermaid']]));
+  const plan = m.dry();
+  assert.equal(plan.source, 0);
+  assert.equal(plan.flags.length, 0);
+  assert.equal(plan.adds.length, 0);
+});
+
+t('Course Done - Waiting for Certificate does not map to COMPLETED', () => {
+  const m = localMirror(
+    inputBook([{ row: 456, cells: ['PAID', 'DAAAUG26-4', '', 'Ching Chien', '', '', '', '', '', 'Class & Course', 'Course Done - Waiting for Certificate', 'Befalia', 'Zero to Hero'] }]),
+    destHead.concat([['Not Started yet', 'Ching Chien', '', '', '', '', 'DAAAUG26-4', 'Zero to Hero']]),
+  );
+  const plan = m.dry();
+  const hit = plan.updates.find((u) => u.invoice === 'DAAAUG26-4');
+  assert.ok(hit.changes.some((c) => c.header === 'Status' && c.to === 'course done, waiting for certificate'));
+  assert.equal(hit.changes.some((c) => c.to === 'COMPLETED'), false);
 });
 
 t('dry-run summary lists counts and the first changes', () => {
