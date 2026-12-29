@@ -58,7 +58,7 @@
       '.k-photo-ph{display:flex;align-items:center;justify-content:center;color:#f3e6c4;font-family:var(--serif);font-size:42px}',
       '.k-list .k-photo{width:88px;height:88px;margin:0;flex:none}',
       '.k-detail-photo{height:240px}',
-      '@media(max-width:720px){.k-grid{grid-template-columns:1fr}.k-nav{top:48px}}'
+      '@media(max-width:720px){.k-grid{grid-template-columns:1fr}.k-nav{top:168px}}'
     ].join('');
     document.head.appendChild(s);
   }
@@ -68,7 +68,12 @@
     return fetch(url, { method: method, headers: headers(), body: body ? JSON.stringify(Object.assign({ kitchen: true }, body)) : undefined })
       .then(function (r) {
         if (r.status === 401) { unauth(); throw new Error('OS key refused'); }
-        return r.json().then(function (j) { if (!r.ok || j.error) throw new Error(j.error || 'Kitchen request failed'); return j; });
+        return r.text().then(function (t) {
+          var j = {};
+          try { j = t ? JSON.parse(t) : {}; } catch (e) { throw new Error('Kitchen could not be reached. Try Reload.'); }
+          if (!r.ok || j.error) throw new Error(j.error || 'Kitchen request failed');
+          return j;
+        });
       });
   }
 
@@ -326,7 +331,12 @@
       '<label class="k-muted">Disliked foods, comma separated</label><input class="k-field" data-field="dislike" value="' + esc((p.dislike || []).join(', ')) + '">' +
       '<label class="k-muted">Equipment you have, comma separated</label><input class="k-field" data-field="equip" value="' + esc((p.equipment || []).join(', ')) + '">' +
       '<button class="k-btn gold" data-act="saveprefs">Save settings</button>' +
-      '<p class="k-muted">' + esc(((S.data && S.data.schedule) || {}).note || '') + '</p></div>';
+      '<p class="k-muted">' + esc(((S.data && S.data.schedule) || {}).note || '') + '</p>' +
+      (function () {
+        var db = S.data && S.data.notion && S.data.notion.database;
+        var href = db || 'https://app.notion.com/p/444eb411ed7a817c94e7ee190dd14ca2';
+        return '<p class="k-muted"><a href="' + esc(href) + '" target="_blank" rel="noopener">Open Befa’s Kitchen in Notion →</a></p>';
+      })() + '</div>';
   }
 
   function chefBox() {

@@ -191,7 +191,7 @@
       + (meals.length ? meals.map(mealHtml).join('') : '<div class="note-hint">Nothing logged for this day.</div>')
       + (meals.length ? '<div class="note-hint">Photo links expire. Refresh loads them again. In private mode the photos stay blurred until you tap one.</div>' : '')
       + '<div class="foot"><button class="link-btn" type="button" data-act="refresh">Refresh</button>'
-      + (db ? '<a href="' + esc(db) + '" target="_blank" rel="noopener">Meals in Notion →</a>' : '')
+      + (db ? '<a href="' + esc(db) + '" target="_blank" rel="noopener">Meals in Notion →</a>' : '<a href="https://app.notion.com/p/39eeb411ed7a81b8b7d3ff501f26a72b" target="_blank" rel="noopener">Health notes in Notion →</a>')
       + '</div></div>';
     html += '<div class="card" data-no-tools><h2><span class="ic">＋</span>Log a meal</h2>'
       + '<div class="blurb">Still photo only. A Live Photo video is not kept. Estimates are approximate, not lab values.</div>'

@@ -23,6 +23,8 @@
   }
   *{box-sizing:border-box}
   html,body{margin:0}
+  html{scroll-padding-top:72px}
+  @media (max-width:720px){html{scroll-padding-top:196px}}
   body{background:radial-gradient(1200px 760px at 50% -10%,#0d3a54 0,#082438 34%,#04121f 64%,#02060d 100%);
     color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased;min-height:100vh;background-attachment:fixed;}
   .wrap{max-width:1440px;margin:0 auto;padding:22px 20px 76px;}
@@ -39,7 +41,7 @@
   .hero .diamond{color:var(--aqua);font-size:14px;margin:10px 0 0;position:relative;}
 
   .tabs{display:flex;gap:6px;margin:16px 0 4px;flex-wrap:wrap;position:sticky;top:0;z-index:30;
-    padding:10px 0;background:linear-gradient(180deg,var(--navy) 68%,rgba(2,6,13,0));}
+    padding:10px 0;background:linear-gradient(180deg,var(--navy) 82%,rgba(2,6,13,.92));}
   .tab{font-family:var(--serif);font-size:12px;letter-spacing:1.4px;text-transform:uppercase;color:var(--muted);
     background:rgba(46,230,255,.04);border:1px solid var(--aqualine);border-radius:999px;padding:8px 16px;cursor:pointer;transition:.2s;}
   .tab:hover{color:var(--aquasoft);border-color:var(--aqua2);box-shadow:var(--glowsoft);}
@@ -493,6 +495,7 @@
     <div class="grid" id="room"></div>
     <div class="grid" id="aboutme"></div>
     <div class="section-label">Journals &amp; trackers</div>
+    <div class="blurb" id="journal-intro" style="margin:8px 4px 0;font-style:italic">Three different stores. My Journals is where new Home captures go. Daily Journal is the Apple Notes JOURNAL archive. Befalia is a separate personal log. Daily Log is the machine-written mood, sleep and cycle state, not a journal.</div>
     <div class="grid" id="trackers"></div>
   </div>
   <div class="tabpane" id="tab-business">
@@ -666,7 +669,7 @@ const ROUTES={
   Decision:{id:'3a2eb411ed7a81f98819f9cc3b054562',icon:'🧩',label:'Decisions'},
   Problem:{id:'3a2eb411ed7a81f98819f9cc3b054562',icon:'🧩',label:'Decisions'},
   Finance:{id:'3a2eb411ed7a814abbaac4cf8a05c80f',icon:'💰',label:'Personal Finance'},
-  Reflection:{id:'438eb411ed7a81268c58cd28faa0fa8d',icon:'📓',label:'Journal'},
+  Reflection:{id:'438eb411ed7a81268c58cd28faa0fa8d',icon:'📓',label:'My Journals'},
 };
 
 /* ---------- tabs ---------- */
@@ -719,13 +722,13 @@ const THEO_CHAT_ID='3a4eb411ed7a81aca48be5ac160c73bf';
 const LEARN_FOCUS_ID='3a3eb411ed7a81c58536d6aeea938cdc';
 function buildCommand(){
   const wrap=document.getElementById('command');
-  const clk=document.createElement('div');clk.className='card';
+  const clk=document.createElement('div');clk.className='card';clk.setAttribute('data-notion',CAL_CACHE_ID);
   clk.innerHTML='<h2><span class="ic">🕐</span><span id="clock-time" style="font-family:var(--serif);font-size:26px;color:var(--aqua)">--:--</span><span id="clock-date" style="margin-left:12px;font-size:13px;color:var(--muted)"></span></h2><div data-body id="clock-events" class="loading">Loading your calendar…</div>';
   wrap.appendChild(clk);tickClock();setInterval(tickClock,15000);loadClockEvents();syncCalToNotion();
-  const gl=document.createElement('div');gl.className='card feature';
+  const gl=document.createElement('div');gl.className='card feature';gl.setAttribute('data-notion',GOALS_ID);
   gl.innerHTML='<h2><span class="ic">🌟</span>North Star<button class="link-btn" id="goals-open" style="margin-left:auto">Edit →</button></h2><div class="blurb">Your one life goal and your 2026 goal. Everything else should point here.</div><div data-body id="goals-body" class="loading">Loading…</div>';
   wrap.appendChild(gl);document.getElementById('goals-open').onclick=()=>window.open('https://app.notion.com/p/'+GOALS_ID,'_blank');loadGoals();
-  const iv=document.createElement('div');iv.className='card sensitive';iv.id='iv-card';
+  const iv=document.createElement('div');iv.className='card sensitive';iv.id='iv-card';iv.setAttribute('data-notion',INTERVIEW_ID);
   iv.innerHTML='<h2><span class="ic">🤝</span>Getting to know you<button class="link-btn" id="iv-open" style="margin-left:auto">Answers →</button></h2><div data-body id="iv-body" class="loading">Loading…</div>';
   wrap.appendChild(iv);document.getElementById('iv-open').onclick=()=>window.open('https://app.notion.com/p/'+MY_PERSONALITY_ID,'_blank');loadInterview();
   /* Theo's chat card was taken off Home on 14 Oct 2026 at Befa's request. */
@@ -889,7 +892,7 @@ function renderPodcasts(){const ul=document.getElementById('pod-list');if(!ul)re
 /* ---------- Health tab cards (built into #today) ---------- */
 function buildToday(){
   const cmd=document.getElementById('command');
-  const jnl=document.createElement('div'); jnl.className='card feature';
+  const jnl=document.createElement('div'); jnl.className='card feature'; jnl.setAttribute('data-notion',ROUTES.Reflection.id);
   jnl.innerHTML='<h2><span class="ic">🖊️</span>Capture<span class="badge">auto-routes</span></h2>'+
     '<div class="blurb">Dump any thought. Tap a tag to structure it. It routes to the right Notion place, logs your mood, and any "Task:" line goes to your To-Do under Personal.</div>'+
     '<div class="habits" id="jnl-chips" style="margin-bottom:8px"></div>'+
@@ -960,7 +963,7 @@ function svgBars(items,w,h,maxV){items=items||[];if(!items.length)return '';var 
 function svgRing(cd,avg,color){var frac=Math.max(0,Math.min(1,cd/(avg||28))),r=42,circ=2*Math.PI*r,off=circ*(1-frac);return '<svg viewBox="0 0 104 104" width="114" height="114"><circle cx="52" cy="52" r="42" fill="none" stroke="rgba(46,230,255,.12)" stroke-width="9"/><circle cx="52" cy="52" r="42" fill="none" stroke="'+color+'" stroke-width="9" stroke-linecap="round" stroke-dasharray="'+circ.toFixed(1)+'" stroke-dashoffset="'+off.toFixed(1)+'" transform="rotate(-90 52 52)"/><text x="52" y="49" text-anchor="middle" font-size="24" font-weight="700" fill="#eaf9ff">'+cd+'</text><text x="52" y="67" text-anchor="middle" font-size="10" fill="#8fb6cc">of '+(avg||28)+'</text></svg>';}
 function extractStat(v){var m=String(v).match(/(\d[\d,\.]*\+)/);if(m)return m[1];m=String(v).match(/~?\s*(\d[\d,\.]*)\s*year/i);if(m)return m[1]+'y';var nums=String(v).match(/\d[\d,\.]*/g);if(nums)return nums[nums.length-1];return String(v).slice(0,10);}
 function renderTiles(md){var tiles='',notes='';String(md).split('\n').forEach(function(raw){var l=raw.trim();if(!l||l.charAt(0)==='#')return;var m=l.match(/^(.+?):\s*(.+)$/);if(m){tiles+='<div class="stat-tile"><div class="stat-num">'+escapeHtml(extractStat(m[2].trim()))+'</div><div class="stat-lab">'+escapeHtml(m[1].trim())+'</div></div>';}else{notes+='<div class="feed-p">'+escapeHtml(l)+'</div>';}});return (tiles?'<div class="stat-grid">'+tiles+'</div>':'')+notes;}
-function buildMood(wrap){const c=document.createElement('div');c.className='card';c.innerHTML='<h2><span class="ic">🌙</span>Mood trend</h2><div class="blurb">Your mood over recent days, inferred from your journal (1 low – 5 high).</div><div id="mood-body"></div>';wrap.appendChild(c);renderMood();}
+function buildMood(wrap){const c=document.createElement('div');c.className='card';c.setAttribute('data-notion',DAILY_LOG_ID);c.innerHTML='<h2><span class="ic">🌙</span>Mood trend</h2><div class="blurb">Your mood over recent days, inferred from your journal (1 low – 5 high).</div><div id="mood-body"></div>';wrap.appendChild(c);renderMood();}
 function renderMood(){var b=document.getElementById('mood-body');if(!b)return;var days=lastN(21);var seq=[];days.forEach(function(d){var s=(mental[d]||{}).score;if(typeof s==='number')seq.push(s);});if(seq.length<2){b.innerHTML='<div class="note-hint">Not enough mood data yet. Write a few journal entries and your mood trend appears here.</div>';return;}var last=seq[seq.length-1];var lbl=['','😞','😕','😐','🙂','😄'][Math.round(last)]||'';b.innerHTML='<span class="lbl">now '+last+'/5 '+lbl+' · '+seq.length+' days</span>'+svgSpark(seq,260,52,'#8df3ff');}
 
 /* Cycle */
@@ -979,7 +982,7 @@ function renderCycle(){const box=document.getElementById('cyc-body');if(!box)ret
 
 /* ---------- Health tracking (#healthtrack) ---------- */
 function buildExtras(){const ht=document.getElementById('healthtrack');buildBody(ht);buildSleep(ht);buildMood(ht);buildWorkout(ht);buildReport(ht);buildSupp(ht);if(typeof window.healthOpen==='function')window.healthOpen();}
-function buildBody(wrap){const c=document.createElement('div');c.className='card sensitive';
+function buildBody(wrap){const c=document.createElement('div');c.className='card sensitive';c.setAttribute('data-notion',DAILY_LOG_ID);
   c.innerHTML='<h2><span class="ic">⚖️</span>Weight &amp; Height<span class="badge" id="bmi-badge">—</span></h2><div class="blurb">Log your weight; set your height once.</div>'+
     '<div class="cyc-row"><input class="fld" id="body-w" type="number" min="20" max="200" step="0.1" placeholder="Weight kg" style="flex:1"><button class="gold-btn" id="body-log">Log</button></div>'+
     '<div class="cyc-row"><input class="fld" id="body-h" type="number" min="100" max="220" step="0.5" placeholder="Height cm" style="flex:1"><span class="caption" style="align-self:center;margin:0">set once</span></div>'+
@@ -991,19 +994,19 @@ function buildBody(wrap){const c=document.createElement('div');c.className='card
 function renderBody(){const dots=document.getElementById('body-dots');if(!dots)return;const days=Object.keys(weightLog).sort();const latest=days.length?weightLog[days[days.length-1]]:(bodyWeight||null);let bmi='';if(latest&&bodyHeight){const m=bodyHeight/100;bmi=(latest/(m*m)).toFixed(1);}const badge=document.getElementById('bmi-badge');if(badge)badge.textContent=bmi?('BMI '+bmi):'—';
   var wv=days.map(function(d){return weightLog[d];}).slice(-14);
   dots.innerHTML='<span class="lbl">'+(latest?latest+' kg':'—')+(bodyHeight?(' · '+bodyHeight+' cm'):'')+'</span>'+svgSpark(wv,260,46,'#2ee6ff')+(wv.length>=2?('<div class="caption" style="margin-top:2px">'+wv.length+' entries · low '+Math.min.apply(null,wv)+' · high '+Math.max.apply(null,wv)+' kg</div>'):'');}
-function buildReport(wrap){const c=document.createElement('div');c.className='card';
+function buildReport(wrap){const c=document.createElement('div');c.className='card';c.setAttribute('data-notion',HEALTH_REPORTS_ID);
   c.innerHTML='<h2><span class="ic">🩺</span>Health Assessment &amp; Advice<button class="link-btn" id="report-btn" style="margin-left:auto">Generate today\'s →</button></h2><div class="blurb">Today\'s food vs your health goals, with what to eat and take next.</div><div data-body id="report-body" class="loading">Loading your latest assessment…</div>';
   wrap.appendChild(c);
   document.getElementById('report-btn').onclick=()=>{if(window.sendPrompt)window.sendPrompt('Generate my health assessment for today. Read my Notion Diet Log for today (what I ate) and my Health Profile page (goals: lower cholesterol, low sugar, better hemoglobin, freediving, vocal, lungs; supplement protocol; foods good/bad per goal). Give: (1) a short assessment of how today\'s intake fits each goal, (2) which nutrients or supplements I still need today, (3) specific foods or meals to eat next. Then SAVE it to my Notion "Health Reports" page (id '+HEALTH_REPORTS_ID+') as a new dated entry at the TOP. Practical and kind. Guidance, not medical advice.');};
   loadReport();}
 async function loadReport(){const body=document.getElementById('report-body');if(!body)return;try{const d=await fetchNotion(HEALTH_REPORTS_ID);const c=extractContent(d.text||'');let inner=renderMini(c);if(!c||c.replace(/\s/g,'').length<50)inner='<div class="note-hint">No assessment yet. Log some food, then tap “Generate today’s” and your assessment and recommendations appear here.</div>';else if(inner.length>1700)inner=inner.slice(0,1700)+'…';body.className='';body.innerHTML=inner+'<div class="foot"><a href="https://app.notion.com/p/'+HEALTH_REPORTS_ID+'" target="_blank" rel="noopener">All reports →</a><a href="https://app.notion.com/p/'+HEALTH_PROFILE_ID+'" target="_blank" rel="noopener">Health profile →</a></div>';}catch(e){body.className='err';body.textContent='Could not load. Try Reload.';}}
 function sleepHours(bed,wake){if(!bed||!wake)return null;const b=bed.split(':'),w=wake.split(':');let bm=(+b[0])*60+(+b[1]);let wm=(+w[0])*60+(+w[1]);if(wm<=bm)wm+=1440;return Math.round((wm-bm)/6)/10;}
-function buildSleep(wrap){const c=document.createElement('div');c.className='card';
+function buildSleep(wrap){const c=document.createElement('div');c.className='card';c.setAttribute('data-notion',DAILY_LOG_ID);
   c.innerHTML='<h2><span class="ic">😴</span>Sleep</h2><div class="blurb">Just enter the times. I do the math — no counting hours.</div><div class="cyc-row"><span class="caption" style="margin:0;align-self:center">Slept</span><input class="fld" id="sleep-bed" type="time" style="flex:1"><span class="caption" style="margin:0;align-self:center">Woke</span><input class="fld" id="sleep-wake" type="time" style="flex:1"><button class="gold-btn" id="sleep-log">Log</button></div><div class="dots" id="sleep-dots"></div>';
   wrap.appendChild(c);const cur=sleepLog[today()]||{};if(cur.bed)document.getElementById('sleep-bed').value=cur.bed;if(cur.wake)document.getElementById('sleep-wake').value=cur.wake;
   document.getElementById('sleep-log').onclick=()=>{const bed=document.getElementById('sleep-bed').value;const wake=document.getElementById('sleep-wake').value;if(!bed||!wake){showToast('Enter both times',false);return;}const h=sleepHours(bed,wake);sleepLog[today()]={bed:bed,wake:wake,hours:h};LS.set('plos_sleep',sleepLog);renderSleep();scheduleSync();showToast('Slept '+h+'h ✓',true);};renderSleep();}
 function renderSleep(){const dots=document.getElementById('sleep-dots');if(!dots)return;const days=lastN(7);const vals=days.map(d=>(sleepLog[d]||{}).hours).filter(v=>v!=null);const avg=vals.length?(vals.reduce((a,b)=>a+b,0)/vals.length):0;var items=days.map(function(d){var h=(sleepLog[d]||{}).hours;return {v:(h||0),label:d.slice(8),color:(h==null?'#2a3b48':(h>=7?'#5fc27e':(h>=6?'#6fd3e6':'#e0567a')))};});dots.innerHTML='<span class="lbl">7d avg '+(avg?avg.toFixed(1)+'h':'—')+'</span>'+svgBars(items,260,58,10);}
-function buildWorkout(wrap){const c=document.createElement('div');c.className='card';
+function buildWorkout(wrap){const c=document.createElement('div');c.className='card';c.setAttribute('data-notion',DAILY_LOG_ID);
   c.innerHTML='<h2><span class="ic">🏊‍♀️</span>Movement<span class="badge" id="wk-badge">0</span></h2><div class="blurb">Log a session. Consistency matters more than calories.</div><div class="cyc-row"><select class="fld" id="wk-type" style="flex:1"><option>Swim</option><option>Underwater</option><option>Dance</option><option>Class</option><option>Gym</option><option>Run</option><option>Walk</option><option>Yoga</option><option>Cycle</option><option>Other</option></select><input class="fld" id="wk-min" type="number" min="0" max="360" placeholder="min" style="max-width:78px"><button class="gold-btn" id="wk-log">Log</button></div><input class="fld" id="wk-weight" type="number" min="20" max="200" step="0.5" placeholder="Your weight (kg) — for burn estimate" style="margin-top:8px"><ul class="todo-list" id="wk-list"></ul>';
   wrap.appendChild(c);const wt=document.getElementById('wk-weight');wt.value=bodyWeight||'';wt.addEventListener('input',()=>{bodyWeight=parseFloat(wt.value)||0;LS.set('plos_weight',bodyWeight);if(bodyWeight){weightLog[today()]=bodyWeight;LS.set('plos_weightlog',weightLog);if(typeof renderBody==='function')renderBody();}});
   document.getElementById('wk-log').onclick=()=>{const type=document.getElementById('wk-type').value;const min=parseFloat(document.getElementById('wk-min').value);if(!(min>0))return;if(!bodyWeight){showToast('Set your weight first — burn estimates need it',false);}const kcal=Math.round((MET[type]||5)*(bodyWeight||55)*(min/60));const t=today();workoutLog[t]=workoutLog[t]||[];workoutLog[t].push({type:type,min:min,kcal:kcal,est:!bodyWeight});LS.set('plos_workout',workoutLog);document.getElementById('wk-min').value='';renderWorkout();renderDiet();scheduleSync();};
@@ -1052,13 +1055,16 @@ async function renderDiet(){const body=document.getElementById('diet-body');if(!
     else{html='<div class="note-hint">No food logged today yet. Upload a food photo above, or take one with the camera.</div>';}
     body.className='';body.innerHTML=html;
   }catch(e){body.className='err';body.textContent='Could not load diet log. Try Reload.';}}
-function buildSupp(wrap){const c=document.createElement('div');c.className='card';c.innerHTML='<h2><span class="ic">💊</span>Supplements<span class="badge" id="supp-count">0</span></h2><div class="blurb">Tap what you took today.</div><div class="habits" id="supp-habits"></div>';wrap.appendChild(c);const h=document.getElementById('supp-habits');SUPPS.forEach(name=>{const b=document.createElement('button');b.className='habit';b.dataset.n=name;b.textContent=name;b.onclick=()=>{const t=today();const day=Object.assign({},suppLog[t]);day[name]=!day[name];suppLog[t]=day;LS.set('plos_supp',suppLog);renderSupp();scheduleSync();};h.appendChild(b);});renderSupp();}
+function buildSupp(wrap){const c=document.createElement('div');c.className='card';c.setAttribute('data-notion',DAILY_LOG_ID);c.innerHTML='<h2><span class="ic">💊</span>Supplements<span class="badge" id="supp-count">0</span></h2><div class="blurb">Tap what you took today.</div><div class="habits" id="supp-habits"></div>';wrap.appendChild(c);const h=document.getElementById('supp-habits');SUPPS.forEach(name=>{const b=document.createElement('button');b.className='habit';b.dataset.n=name;b.textContent=name;b.onclick=()=>{const t=today();const day=Object.assign({},suppLog[t]);day[name]=!day[name];suppLog[t]=day;LS.set('plos_supp',suppLog);renderSupp();scheduleSync();};h.appendChild(b);});renderSupp();}
 function renderSupp(){const t=today();const cur=suppLog[t]||{};document.querySelectorAll('#supp-habits .habit').forEach(b=>b.classList.toggle('on',!!cur[b.dataset.n]));const n=SUPPS.filter(s=>cur[s]).length;const badge=document.getElementById('supp-count');if(badge)badge.textContent=n+'/'+SUPPS.length;}
 
 /* ---------- Life areas ---------- */
+const MY_JOURNALS_ID='438eb411ed7a81268c58cd28faa0fa8d';
+const HOME_DB_ID='445eb411ed7a81b6b04ceb61d1f8336a';
 const TRACKERS=[
-  {icon:"🗓️",title:"Daily Journal",url:"https://app.notion.com/p/89e1ce3464ce486abe4f828e1cc8f536",blurb:"JOURNAL (by date) — dated entries"},
-  {icon:"🌟",title:"Befalia",url:"https://app.notion.com/p/e7a837fbe7bc430daab522c18852dd24",blurb:"BEFALIA (by date) — personal log"},
+  {icon:"📓",title:"My Journals",id:MY_JOURNALS_ID,blurb:"New captures from Home. Reflection entries land here.",empty:"No new captures yet. Home → Capture saves Reflection entries here. The two trackers below are older archives, not this inbox."},
+  {icon:"🗓️",title:"Daily Journal",id:"89e1ce3464ce486abe4f828e1cc8f536",url:"https://app.notion.com/p/89e1ce3464ce486abe4f828e1cc8f536",blurb:"JOURNAL (by date) — Apple Notes archive, one row per dated entry"},
+  {icon:"🌟",title:"Befalia log",id:"e7a837fbe7bc430daab522c18852dd24",url:"https://app.notion.com/p/e7a837fbe7bc430daab522c18852dd24",blurb:"BEFALIA (by date) — personal log, separate from the journal archive"},
 ];
 const ROOM=[
   {icon:"🎖️",title:"Certifications & Titles",id:"3a2eb411ed7a81ad8480f6c9e78d8363",blurb:"Your qualifications"},
@@ -1093,11 +1099,11 @@ function parseChildren(text){const out=[];const re=/<page\s+url="([^"]+)"[^>]*>(
 function extractContent(text){const m=(text||"").match(/<content>([\s\S]*?)<\/content>/);return m?m[1].trim():(text||"");}
 function renderMini(md){let html="";md.split("\n").forEach(raw=>{const l=raw.trim();if(!l)return;if(l.startsWith("# "))return;const im=l.match(/^!\[([^\]]*)\]\((https:\/\/[^)\s]+)\)$/);if(im){html+='<figure class="feed-img"><img src="'+escapeHtml(im[2])+'" alt="'+escapeHtml(im[1]||'Photo')+'" loading="lazy">'+(im[1]?'<figcaption>'+escapeHtml(im[1])+'</figcaption>':'')+'</figure>';return;}if(l.startsWith("## ")){html+='<div class="feed-h">'+escapeHtml(l.slice(3))+'</div>';return;}let x=escapeHtml(l).replace(/^_(.*)_$/,'<em>$1</em>');html+='<div class="feed-p">'+x+'</div>';});return html;}
 async function fetchNotion(id){const r=await window.cowork.callMcpTool(TOOL,{id});if(r&&r.isError)throw new Error("err");let data;if(r&&r.structuredContent)data=r.structuredContent;else if(r&&r.content&&r.content[0]&&r.content[0].text)data=JSON.parse(r.content[0].text);else throw new Error("no data");return data;}
-function shell(a,extra){const el=document.createElement("div");el.className="card"+(extra?(" "+extra):"");el.innerHTML='<h2><span class="ic">'+a.icon+'</span>'+a.title+'<span class="badge" data-badge>…</span></h2>'+(a.blurb?'<div class="blurb">'+a.blurb+'</div>':'')+'<div data-body class="loading">Loading from Notion…</div>';return el;}
-async function renderFeed(f,cid){const el=shell(f,f.cls);el.querySelector("[data-badge]").remove();document.getElementById(cid||"areas").appendChild(el);const body=el.querySelector("[data-body]");try{const d=await fetchNotion(f.id);let html=(f.tiles?renderTiles:renderMini)(extractContent(d.text||""));html+='<div class="foot"><a href="'+(d.url||("https://app.notion.com/p/"+f.id))+'" target="_blank" rel="noopener">Edit this page →</a>'+(f.history?'<a href="'+f.history+'" target="_blank" rel="noopener">Full history →</a>':'')+'</div>';body.className="";body.innerHTML=html;}catch(e){body.className="err";body.textContent="Couldn't load right now. Try Reload.";}}
-async function renderArea(a,cid){const el=shell(a,a.sensitive?'sensitive':'');document.getElementById(cid||"areas").appendChild(el);const body=el.querySelector("[data-body]"),badge=el.querySelector("[data-badge]");try{const d=await fetchNotion(a.id);const kids=parseChildren(d.text||"");badge.textContent=kids.length;let html;if(a.sensitive){html='<div class="note-hint">'+kids.length+' private items. Kept in Notion, not shown here.</div>';}else{html='<ul class="notes">';kids.slice(0,30).forEach(k=>{html+='<li><a href="'+k.url+'" target="_blank" rel="noopener">'+escapeHtml(k.title)+'</a></li>';});html+='</ul>';if(kids.length===0)html='<div class="note-hint">No sub-notes yet in this area.</div>';}
-  html+='<div class="foot"><a href="'+(d.url||("https://app.notion.com/p/"+a.id))+'" target="_blank" rel="noopener">Open in Notion →</a></div>';if(a.sensitive)html+='<div class="lock">🔒 Sensitive — opened only in Notion</div>';body.className="";body.innerHTML=html;return kids.length;}catch(e){badge.textContent="!";body.className="err";body.textContent="Couldn't load this area right now. Try Reload.";return 0;}}
-function renderTracker(t){const el=document.createElement("div");el.className="card";el.innerHTML='<h2><span class="ic">'+t.icon+'</span>'+t.title+'</h2><div class="blurb">'+t.blurb+'</div><div class="note-hint">Dated entries live here in Notion.</div><div class="foot"><a href="'+t.url+'" target="_blank" rel="noopener">Open tracker →</a></div>';document.getElementById("trackers").appendChild(el);}
+function shell(a,extra){const el=document.createElement("div");el.className="card"+(extra?(" "+extra):"");if(a.id)el.setAttribute("data-notion",a.id);el.innerHTML='<h2><span class="ic">'+a.icon+'</span>'+a.title+'<span class="badge" data-badge>…</span></h2>'+(a.blurb?'<div class="blurb">'+a.blurb+'</div>':'')+'<div data-body class="loading">Loading from Notion…</div>';return el;}
+async function renderFeed(f,cid){const el=shell(f,f.cls);el.querySelector("[data-badge]").remove();document.getElementById(cid||"areas").appendChild(el);const body=el.querySelector("[data-body]");try{const d=await fetchNotion(f.id);let html=(f.tiles?renderTiles:renderMini)(extractContent(d.text||""));html+='<div class="foot"><a href="'+(d.url||("https://app.notion.com/p/"+f.id))+'" target="_blank" rel="noopener">Edit this page →</a>'+(f.history?'<a href="'+f.history+'" target="_blank" rel="noopener">Full history →</a>':'')+'</div>';body.className="";body.innerHTML=html;}catch(e){body.className="err";body.innerHTML='Couldn\'t load right now. <button class="link-btn" type="button">Reload</button>';body.querySelector("button").onclick=function(){el.remove();renderFeed(f,cid);};}}
+async function renderArea(a,cid){const el=shell(a,a.sensitive?'sensitive':'');document.getElementById(cid||"areas").appendChild(el);const body=el.querySelector("[data-body]"),badge=el.querySelector("[data-badge]");try{const d=await fetchNotion(a.id);const kids=parseChildren(d.text||"");badge.textContent=kids.length;let html;if(a.sensitive){html='<div class="note-hint">'+kids.length+' private items. Kept in Notion, not shown here.</div>';}else{html='<ul class="notes">';kids.slice(0,30).forEach(k=>{html+='<li><a href="'+k.url+'" target="_blank" rel="noopener">'+escapeHtml(k.title)+'</a></li>';});html+='</ul>';if(kids.length===0)html='<div class="note-hint">'+(a.empty||'No sub-notes yet in this area.')+'</div>';}
+  html+='<div class="foot"><a href="'+(d.url||("https://app.notion.com/p/"+a.id))+'" target="_blank" rel="noopener">Open in Notion →</a></div>';if(a.sensitive)html+='<div class="lock">🔒 Sensitive — opened only in Notion</div>';body.className="";body.innerHTML=html;return kids.length;}catch(e){badge.textContent="!";body.className="err";body.innerHTML='Couldn\'t load this area right now. <button class="link-btn" type="button">Reload</button>';body.querySelector("button").onclick=function(){el.remove();renderArea(a,cid);};return 0;}}
+function renderTracker(t){const el=document.createElement("div");el.className="card";if(t.id)el.setAttribute("data-notion",t.id);el.innerHTML='<h2><span class="ic">'+t.icon+'</span>'+t.title+'</h2><div class="blurb">'+t.blurb+'</div><div class="note-hint">Dated entries live here in Notion.</div><div class="foot"><a href="'+t.url+'" target="_blank" rel="noopener">Open tracker →</a></div>';document.getElementById("trackers").appendChild(el);}
 
 /* ---------- Connections (relationship CRM) ---------- */
 function buildRelationship(){
@@ -1216,17 +1222,49 @@ function buildAgents(){const wrap=document.getElementById('agents');if(!wrap)ret
   });}
 
 /* Per-card tools: an Undo + an "open in Notion" link on every bubble. Self-maintaining for cards added later. */
-const ROOT_NOTION='https://app.notion.com/p/39deb411ed7a8190bc40d4d89998ad58';
+function notionPageUrl(id){return 'https://app.notion.com/p/'+String(id||'').replace(/-/g,'');}
+function cardNotionHref(card){
+  var tagged=card.getAttribute('data-notion');
+  if(tagged)return notionPageUrl(tagged);
+  var foot=card.querySelector('.foot a[href*="notion.so"],.foot a[href*="notion.com"],.foot a[href*="app.notion"]');
+  if(foot)return foot.getAttribute('href');
+  var a=card.querySelector('a[href*="notion.so"],a[href*="notion.com"],a[href*="app.notion"]');
+  if(a)return a.getAttribute('href');
+  var title=((card.querySelector('h2')||{}).textContent||'').replace(/\s+/g,' ').trim();
+  var map={
+    'Capture':MY_JOURNALS_ID,
+    'North Star':GOALS_ID,
+    'Getting to know you':INTERVIEW_ID,
+    'Podcasts to watch':HOME_DB_ID,
+    'Today I Learned':HOME_DB_ID,
+    'Resurface':HOME_DB_ID,
+    'Today & ahead':HOME_DB_ID,
+    'Weight & Height':DAILY_LOG_ID,
+    'Sleep':DAILY_LOG_ID,
+    'Mood trend':DAILY_LOG_ID,
+    'Movement':DAILY_LOG_ID,
+    'Supplements':DAILY_LOG_ID,
+    'Health Assessment & Advice':HEALTH_REPORTS_ID,
+    'Health notes':ROUTES.Health.id,
+    'My Journals':MY_JOURNALS_ID,
+    'Daily Journal':'89e1ce3464ce486abe4f828e1cc8f536',
+    'Befalia log':'e7a837fbe7bc430daab522c18852dd24',
+    'High Value Woman notes':ROUTES.Growth.id
+  };
+  var keys=Object.keys(map);
+  for(var i=0;i<keys.length;i++){if(title.indexOf(keys[i])===0)return notionPageUrl(map[keys[i]]);}
+  return '';
+}
 function addCardTools(){
   document.querySelectorAll('.card').forEach(function(card){
     if(card.hasAttribute('data-no-tools')||card.querySelector(':scope > .card-tools'))return;
-    var a=card.querySelector('a[href*="notion.so"],a[href*="notion.com"],a[href*="app.notion"]');
-    var href=a?a.getAttribute('href'):ROOT_NOTION;
+    var href=cardNotionHref(card);
     var tools=document.createElement('div');tools.className='card-tools';
     var u=document.createElement('button');u.className='ctool';u.type='button';u.textContent='↶ Undo';u.title='Undo my last change';
     u.addEventListener('click',function(){try{doUndo();}catch(e){}});
-    var n=document.createElement('a');n.className='ctool';n.href=href;n.target='_blank';n.rel='noopener';n.textContent='Notion ↗';n.title='See this recorded in Notion';
-    tools.appendChild(u);tools.appendChild(n);card.appendChild(tools);
+    tools.appendChild(u);
+    if(href){var n=document.createElement('a');n.className='ctool';n.href=href;n.target='_blank';n.rel='noopener';n.textContent='Notion ↗';n.title='See this recorded in Notion';tools.appendChild(n);}
+    card.appendChild(tools);
   });
 }
 /* =====================================================================
@@ -2835,13 +2873,12 @@ function watchCards(){addCardTools();try{new MutationObserver(scheduleCardTools)
   renderAffirm();
   buildToday();
   buildExtras();
-  TRACKERS.forEach(renderTracker);
+  TRACKERS.forEach(function(t){if(t.id&&!t.url)renderArea(t,'trackers');else renderTracker(t);});
   buildRelationship();
   renderArea({icon:'🌿',title:'Health notes',id:'39eeb411ed7a81b8b7d3ff501f26a72b',sensitive:true},'healthnotes');
   await Promise.all(ROOM.map(r=>renderFeed(r,'room')));
   // Personality, medals, film, numbers, kind words and gallery are drawn by aboutme-panel.js.
   renderArea({icon:'👑',title:'High Value Woman notes',id:'39deb411ed7a81c38bade41e5ae70a23'},'aboutme');
-  renderArea({icon:'📓',title:'My Journals',id:'438eb411ed7a81268c58cd28faa0fa8d'},'aboutme');
   loadDay();
   watchCards();
 })();
