@@ -32,7 +32,9 @@ const FILE_VERSION = '2026-12-01';
 const MODEL = 'claude-haiku-4-5-20251001';
 
 let dbCache = null;
-export function resetDbCache() { dbCache = null; }
+let deskMem = null;
+const DESK_FRESH_MS = 45000;
+export function resetDbCache() { dbCache = null; deskMem = null; }
 
 function nid(s) { return String(s || '').replace(/-/g, ''); }
 
@@ -228,6 +230,72 @@ async function loadBody(summary, H) {
   return parseBody(textFromBlocks(blocks)) || {};
 }
 
+async function mapPool(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const idx = next;
+      next += 1;
+      out[idx] = await fn(items[idx], idx);
+    }
+  }
+  const n = Math.max(1, Math.min(limit, items.length || 1));
+  if (items.length) await Promise.all(Array.from({ length: n }, worker));
+  return out;
+}
+
+function deskKey(db) { return 'kitchen-desk:' + String(db || ''); }
+
+function buildId() {
+  return String(process.env.VERCEL_GIT_COMMIT_SHA || process.env.BUILD_ID || 'dev').slice(0, 7);
+}
+
+async function runtimeCache() {
+  try {
+    const mod = await import('@vercel/functions');
+    return mod.getCache();
+  } catch (e) {
+    return null;
+  }
+}
+
+async function readDeskCache(db) {
+  const key = deskKey(db);
+  if (deskMem && deskMem.key === key && deskMem.payload) return deskMem;
+  const cache = await runtimeCache();
+  if (!cache) return null;
+  try {
+    const hit = await cache.get(key);
+    if (hit && hit.payload && hit.payload.ok) {
+      deskMem = { key, at: Number(hit.at) || 0, payload: hit.payload };
+      return deskMem;
+    }
+  } catch (e) { /* memory cache still helps a warm instance */ }
+  return null;
+}
+
+async function writeDeskCache(db, payload) {
+  const key = deskKey(db);
+  deskMem = { key, at: Date.now(), payload };
+  const cache = await runtimeCache();
+  if (!cache) return;
+  try {
+    await cache.set(key, { at: deskMem.at, payload }, { ttl: 180, tags: ['kitchen-desk'], name: 'kitchen-desk' });
+  } catch (e) { /* the next cold load still reads Notion */ }
+}
+
+async function clearDeskCache() {
+  deskMem = null;
+  const cache = await runtimeCache();
+  if (!cache) return;
+  try { await cache.expireTag('kitchen-desk'); } catch (e) { /* a later write replaces the entry */ }
+}
+
+function cachedDesk(entry) {
+  return Object.assign({}, entry.payload, { build: buildId(), cached: true });
+}
+
 async function loadState(db, H, prefs) {
   const rows = db ? await readRows(db, H) : [];
   const state = {
@@ -235,14 +303,20 @@ async function loadState(db, H, prefs) {
     prefs: defaultPrefs(), kai: emptyKaiProfile(), kaiLogs: [], recos: [],
     purchases: [], waste: [], undos: [],
   };
-  for (const row of rows) {
-    if (row.archived && row.kind !== 'Recipe') continue;
-    const body = await loadBody(row, H);
+  const active = rows.filter((row) => !(row.archived && row.kind !== 'Recipe'));
+  const pages = await mapPool(active, 6, async (row) => {
+    const blocks = await readBlocks(row.notionId, H);
+    return { body: parseBody(textFromBlocks(blocks)) || {}, blocks };
+  });
+  for (let i = 0; i < active.length; i++) {
+    const row = active[i];
+    const body = pages[i].body;
+    const blocks = pages[i].blocks;
     if (row.kind === 'Recipe') {
       const recipe = Object.assign({ notionId: row.notionId }, body);
       if (row.photo) recipe.cover = row.photo;
       if (!isDurablePhoto(recipe.cover)) {
-        const img = (await readBlocks(row.notionId, H)).find((b) => b && b.type === 'image' && b.image && b.image.file && b.image.file.url);
+        const img = (blocks || []).find((b) => b && b.type === 'image' && b.image && b.image.file && b.image.file.url);
         if (img) recipe.cover = img.image.file.url;
       }
       state.recipes.push(recipe);
@@ -314,7 +388,7 @@ function deskPayload(state, db, extra) {
     purchases: state.purchases,
     waste: state.waste,
     stats: dashboardStats(state),
-    build: String(process.env.VERCEL_GIT_COMMIT_SHA || process.env.BUILD_ID || 'dev').slice(0, 7),
+    build: buildId(),
     notion: { database: db ? notionUrl(db) : null },
     schedule: {
       dailyRefreshConfigured: false,
@@ -641,15 +715,27 @@ export default async function handler(req, res) {
         }, null));
         return;
       }
-      const { state } = await loadState(db, H);
       const q = req.query || {};
+      const started = Date.now();
+      if (!q.id) {
+        const cached = await readDeskCache(db);
+        if (cached && Date.now() - cached.at < DESK_FRESH_MS) {
+          console.log('kitchen-load', Date.now() - started, 'cache');
+          send(res, 200, cachedDesk(cached));
+          return;
+        }
+      }
+      const { state } = await loadState(db, H);
       if (q.id) {
         const recipe = state.recipes.find((r) => r.id === q.id);
         if (!recipe) { send(res, 404, { ok: false, error: 'That recipe is not here' }); return; }
         send(res, 200, { ok: true, recipe: withPhoto(recipe), versions: state.versions.filter((v) => v.recipeId === recipe.id) });
         return;
       }
-      send(res, 200, deskPayload(state, db));
+      const payload = deskPayload(state, db);
+      await writeDeskCache(db, payload);
+      console.log('kitchen-load', Date.now() - started, 'notion', (state.recipes || []).length);
+      send(res, 200, payload);
       return;
     }
 
@@ -657,6 +743,7 @@ export default async function handler(req, res) {
     if (typeof body === 'string') { try { body = JSON.parse(body || '{}'); } catch (e) { body = {}; } }
     body = body || {};
     const action = body.action || '';
+    await clearDeskCache();
 
     if (action === 'bootstrap') {
       const db = await resolveDb(H, { create: true });

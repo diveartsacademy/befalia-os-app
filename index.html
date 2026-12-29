@@ -649,7 +649,9 @@ const ROUTES={
 };
 
 /* ---------- tabs ---------- */
-function showTab(id){const b=document.querySelector('.tab[data-pane="'+id+'"]');const p=document.getElementById(id);if(!b||!p)return;document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));document.querySelectorAll('.tabpane').forEach(x=>x.classList.remove('active'));b.classList.add('active');p.classList.add('active');window.scrollTo({top:0,behavior:'smooth'});if(id==='tab-business'&&typeof window.bizOpen==='function')window.bizOpen();if(id==='tab-finance'&&typeof window.finOpen==='function')window.finOpen();if(id==='tab-finance'&&typeof window.subsOpen==='function')window.subsOpen();if(id==='tab-room'&&typeof window.meOpen==='function')window.meOpen();if(id==='tab-room'&&typeof refreshMyJournals==='function')refreshMyJournals();if(id==='tab-areas'&&typeof window.dpOpen==='function')window.dpOpen();if(id==='tab-areas'&&typeof window.peopleOpen==='function')window.peopleOpen();if(id==='tab-goals'&&typeof glLoad==='function'&&!GL.loaded&&!GL.loading)glLoad();if(id==='tab-todo'&&typeof tdLoad==='function'&&TD.loaded&&(!TD.lastSync||Date.now()-TD.lastSync.getTime()>60000))tdLoad(true);if(id==='tab-social'&&typeof window.socOpen==='function')window.socOpen();if(id==='tab-health'&&typeof window.foodOpen==='function')window.foodOpen();if(id==='tab-health'&&typeof window.healthOpen==='function')window.healthOpen();if(id==='tab-command'&&typeof window.homeOpen==='function')window.homeOpen();if(id==='tab-kitchen'&&typeof window.kitchenOpen==='function')window.kitchenOpen();}
+function rememberTab(id){try{localStorage.setItem('plos_tab',id);}catch(e){}var sub='';if(id==='tab-kitchen'){try{sub=localStorage.getItem('plos_kitchen_area')||'';}catch(e){}}var name=String(id||'').replace(/^tab-/,'');try{history.replaceState(null,'','#'+name+(sub&&sub!=='dash'?'/'+sub:''));}catch(e){}}
+function restoreTab(){var hash=String(location.hash||'').replace(/^#/,'');var parts=hash.split('/');var pane=parts[0]?('tab-'+parts[0]):'';var saved='';try{saved=localStorage.getItem('plos_tab')||'';}catch(e){}var id=document.getElementById(pane)?pane:saved;if(parts[0]==='kitchen'&&parts[1]){try{localStorage.setItem('plos_kitchen_area',parts[1]);}catch(e){}}if(id&&document.getElementById(id)&&id!=='tab-command')showTab(id);}
+function showTab(id){const b=document.querySelector('.tab[data-pane="'+id+'"]');const p=document.getElementById(id);if(!b||!p)return;rememberTab(id);document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));document.querySelectorAll('.tabpane').forEach(x=>x.classList.remove('active'));b.classList.add('active');p.classList.add('active');window.scrollTo({top:0,behavior:'smooth'});if(id==='tab-business'&&typeof window.bizOpen==='function')window.bizOpen();if(id==='tab-finance'&&typeof window.finOpen==='function')window.finOpen();if(id==='tab-finance'&&typeof window.subsOpen==='function')window.subsOpen();if(id==='tab-room'&&typeof window.meOpen==='function')window.meOpen();if(id==='tab-room'&&typeof refreshMyJournals==='function')refreshMyJournals();if(id==='tab-areas'&&typeof window.dpOpen==='function')window.dpOpen();if(id==='tab-areas'&&typeof window.peopleOpen==='function')window.peopleOpen();if(id==='tab-goals'&&typeof glLoad==='function'&&!GL.loaded&&!GL.loading)glLoad();if(id==='tab-todo'&&typeof tdLoad==='function'&&TD.loaded&&(!TD.lastSync||Date.now()-TD.lastSync.getTime()>60000))tdLoad(true);if(id==='tab-social'&&typeof window.socOpen==='function')window.socOpen();if(id==='tab-health'&&typeof window.foodOpen==='function')window.foodOpen();if(id==='tab-health'&&typeof window.healthOpen==='function')window.healthOpen();if(id==='tab-command'&&typeof window.homeOpen==='function')window.homeOpen();if(id==='tab-kitchen'&&typeof window.kitchenOpen==='function')window.kitchenOpen();}
 function buildTabs(){
   const bar=document.getElementById('tabs');
   [['tab-command','Home'],['tab-todo','To-Do'],['tab-goals','Goals'],['tab-health','Health'],['tab-kitchen','Kitchen'],['tab-areas','Relationship'],['tab-room','About Me'],['tab-business','Business'],['tab-finance','Finance'],['tab-social','Social']].forEach((t,i)=>{
@@ -2794,6 +2796,7 @@ function watchCards(){addCardTools();try{new MutationObserver(scheduleCardTools)
 (async function init(){
   window.__day=today();setInterval(()=>{if(window.__day!==today()){window.__day=today();try{location.reload();}catch(e){}}},60000);
   buildTabs();
+  restoreTab();
   buildCommand();
   buildTodo();
   buildGoals();
@@ -2808,6 +2811,7 @@ function watchCards(){addCardTools();try{new MutationObserver(scheduleCardTools)
   renderArea({icon:'👑',title:'High Value Woman notes',id:'39deb411ed7a81c38bade41e5ae70a23'},'aboutme');
   loadDay();
   watchCards();
+  restoreTab();
 })();
 </script>
 <script>window.PACKING_CONFIG = { api: '/api/packing', slots: ['pack-slot-todo'], theme: 'dark', headers: function () { return (typeof osHeaders === 'function') ? osHeaders() : {}; } };</script>
@@ -2827,6 +2831,6 @@ function watchCards(){addCardTools();try{new MutationObserver(scheduleCardTools)
 <script src="/chat-panel.js"></script>
 <script src="/people-panel.js"></script>
 <script src="/kitchen-panel.js"></script>
-<script>if(typeof homeMount==='function')homeMount();</script>
+<script>if(typeof homeMount==='function')homeMount();if(typeof restoreTab==='function')restoreTab();</script>
 </body>
 </html>
