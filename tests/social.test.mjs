@@ -518,7 +518,7 @@ await t('the desk shares the notion function, and a plain notion call is not a s
 
 await t('the page shows the personal accounts, an honest empty log, and a disabled Zernio control', () => {
   const src = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  const tab = src.slice(src.indexOf('id="tab-social"'), src.indexOf('id="tab-agents"'));
+  const tab = src.slice(src.indexOf('id="tab-social"'), src.indexOf('id="tab-kitchen"'));
   assert.match(tab, /soc-root/);
   assert.match(tab, /Scout, Sonar and Muse/);
   assert.equal(/seadivatails|seadiva\.official|@divearts|buildSocial/.test(tab), false);
