@@ -222,7 +222,7 @@ new `OS_KEY` gate. That is the first thing to check after `OS_KEY` is set in Ver
 - The panel is not its own serverless function. `api/_kitchen-route.js` is called from `/api/notion` when the query or body says `kitchen`. `/api/kitchen` rewrites to `/api/notion?kitchen=1`.
 - Ask My Chef uses `ANTHROPIC_API_KEY` when set. If it is unset, English and Bahasa parsing still run locally. `KITCHEN_DAILY_CAP` defaults to 20.
 - Nutrition estimates use named USDA FoodData Central records. Unknown values stay unknown.
-- Recipe cards show a photo. The first missing photo is generated with OpenAI Images when `OPENAI_API_KEY` is set, then stored as a Notion file on that recipe. Later loads reuse the stored file. `ensurePhotos` fills two missing recipes per call. `regenPhoto` makes a new image. `uploadPhoto` keeps Befa's own JPEG. No generated image is committed to this repo.
+- Recipe cards show a photo. The first missing photo is generated with Pollinations (`image.pollinations.ai`, no key) from the recipe name and main ingredients, then stored as a Notion file on that recipe. Later loads reuse the stored file. `ensurePhotos` fills one missing recipe per call and respects `KITCHEN_IMAGE_DAILY_CAP` (default 30). `regenPhoto` makes a new image. `uploadPhoto` keeps Befa's own JPEG. If generation is slow or fails, the letter placeholder stays and a later load retries. No generated image is committed to this repo.
 - Setup and rollback: `docs/kitchen.md`.
 - Tests: `node tests/kitchen.test.mjs`.
 
