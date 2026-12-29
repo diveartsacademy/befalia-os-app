@@ -18,6 +18,7 @@ import { requireKey } from './_auth.js';
 import { TASKS_DB, witaDate, mapPage } from './tasks.js';
 import { gcalIds } from './classlog.js';
 import { START, WINDOW, SECTION, addDays, classesFrom, planPostClass, stepOfNotes, taskName, taskNotes } from './_postclass.js';
+import { notionFetch } from './_notion-fetch.js';
 
 export const config = { maxDuration: 60 };
 const DAA_FALLBACK_URL = 'https://script.google.com/macros/s/AKfycbwJ5s1d9I6-aEwufZq3HIL6ps4JURIAhqdytcm9vQzdTjmPOD6KfcCwVRxoBJqzxvVvrw/exec';
@@ -32,7 +33,7 @@ function headers() {
   return { Authorization: 'Bearer ' + process.env.NOTION_TOKEN, 'Notion-Version': '2022-06-28', 'Content-Type': 'application/json' };
 }
 async function notion(path, H, opts = {}) {
-  const r = await fetch(NOTION + path, { method: opts.method || 'GET', headers: H, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  const r = await notionFetch(NOTION + path, { method: opts.method || 'GET', headers: H, body: opts.body ? JSON.stringify(opts.body) : undefined });
   let d = {};
   try { d = await r.json(); } catch (e) { d = {}; }
   if (!r.ok || d.object === 'error') throw bad('Notion error: ' + ((d && d.message) || ('HTTP ' + r.status)), 502);

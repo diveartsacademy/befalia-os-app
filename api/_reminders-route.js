@@ -11,6 +11,7 @@
 // This file does not import api/tasks.js. That module already sits in a
 // cycle with the pack logger, and a second cycle would load half-ready exports.
 import { healthAuthorized } from './_home-route.js';
+import { notionFetch } from './_notion-fetch.js';
 import {
   cleanClientId, cleanDue, cleanTitle, collectChanges, completedToday,
   findByClientId, findByNotionId, isSyncable, notionWins, openTodos, readBody,
@@ -91,7 +92,7 @@ function headers() {
 }
 
 async function notion(path, H, opts = {}) {
-  const r = await fetch(NOTION + path, {
+  const r = await notionFetch(NOTION + path, {
     method: opts.method || 'GET',
     headers: H,
     body: opts.body ? JSON.stringify(opts.body) : undefined,

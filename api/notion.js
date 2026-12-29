@@ -9,6 +9,7 @@ import relateHandler from './_relate-route.js';
 import kitchenHandler from './_kitchen-route.js';
 import chatHandler from './_chat-route.js';
 import homeHandler from './_home-route.js';
+import { notionFetch } from './_notion-fetch.js';
 
 export const config = { maxDuration: 60 };
 
@@ -126,7 +127,7 @@ export default async function handler(req, res) {
         const out = [];
         for (const p of (a.pages || [])) {
           const title = (p.properties && p.properties.title) || p.title || 'Untitled';
-          const r = await fetch('https://api.notion.com/v1/pages', { method: 'POST', headers: H, body: JSON.stringify({
+          const r = await notionFetch('https://api.notion.com/v1/pages', { method: 'POST', headers: H, body: JSON.stringify({
             parent: { page_id: parentId },
             properties: { title: { title: [{ text: { content: String(title) } }] } },
             children: (p.__blocks = contentToBlocks(p.content || '')).slice(0, 100)
@@ -142,7 +143,7 @@ export default async function handler(req, res) {
         const id = a.page_id || a.pageId, cmd = a.command;
         if (cmd === 'update_properties') {
           const title = a.properties && a.properties.title;
-          if (title != null) await fetch('https://api.notion.com/v1/pages/' + id, { method: 'PATCH', headers: H, body: JSON.stringify({ properties: { title: { title: [{ text: { content: String(title) } }] } } }) });
+          if (title != null) await notionFetch('https://api.notion.com/v1/pages/' + id, { method: 'PATCH', headers: H, body: JSON.stringify({ properties: { title: { title: [{ text: { content: String(title) } }] } } }) });
           res.status(200).json({ ok: true }); return;
         }
         if (cmd === 'replace_content') {
@@ -162,13 +163,13 @@ export default async function handler(req, res) {
     const { action, pageId, title, text } = body;
     if (action === 'read') { const lines = (await fetchPageText(pageId, H)).replace(/^<content>\n?|\n?<\/content>$/g, '').split('\n').filter(Boolean); res.status(200).json({ lines }); return; }
     if (action === 'childPages') {
-      const r = await fetch('https://api.notion.com/v1/blocks/' + pageId + '/children?page_size=100', { headers: H });
+      const r = await notionFetch('https://api.notion.com/v1/blocks/' + pageId + '/children?page_size=100', { headers: H });
       const d = await r.json(); if (d.object === 'error') { res.status(400).json({ error: d.message }); return; }
       const pages = (d.results || []).filter(function (b) { return b.type === 'child_page'; }).map(function (b) { return { id: b.id, title: (b.child_page && b.child_page.title) || 'Untitled' }; });
       res.status(200).json({ pages }); return;
     }
     if (action === 'capture') {
-      const r = await fetch('https://api.notion.com/v1/pages', { method: 'POST', headers: H, body: JSON.stringify({ parent: { page_id: pageId }, properties: { title: { title: [{ text: { content: (title || 'Journal') } }] } }, children: [{ object: 'block', type: 'paragraph', paragraph: { rich_text: [{ text: { content: (text || '') } }] } }] }) });
+      const r = await notionFetch('https://api.notion.com/v1/pages', { method: 'POST', headers: H, body: JSON.stringify({ parent: { page_id: pageId }, properties: { title: { title: [{ text: { content: (title || 'Journal') } }] } }, children: [{ object: 'block', type: 'paragraph', paragraph: { rich_text: [{ text: { content: (text || '') } }] } }] }) });
       const d = await r.json(); if (d.object === 'error') { res.status(400).json({ error: d.message }); return; }
       res.status(200).json({ ok: true, url: d.url }); return;
     }
@@ -181,7 +182,7 @@ export default async function handler(req, res) {
 const CAL_CACHE_ID = '3a5eb411ed7a81729e98c62a5e2fb7be';
 async function fetchCalendarCache(a, H) {
   try {
-    const r = await fetch('https://api.notion.com/v1/blocks/' + CAL_CACHE_ID + '/children?page_size=100', { headers: H });
+    const r = await notionFetch('https://api.notion.com/v1/blocks/' + CAL_CACHE_ID + '/children?page_size=100', { headers: H });
     const d = await r.json();
     if (d.object === 'error') return [];
     const events = [];
@@ -282,7 +283,7 @@ async function appendBlocks(id, blocks, H) {
   // if Notion rejects one, so the caller never reports a save that did not happen.
   for (let i = 0; i < blocks.length; i += 100) {
     const batch = blocks.slice(i, i + 100);
-    const r = await fetch('https://api.notion.com/v1/blocks/' + id + '/children', { method: 'PATCH', headers: H, body: JSON.stringify({ children: batch }) });
+    const r = await notionFetch('https://api.notion.com/v1/blocks/' + id + '/children', { method: 'PATCH', headers: H, body: JSON.stringify({ children: batch }) });
     let d = {};
     try { d = await r.json(); } catch (e) { d = {}; }
     if (!r.ok || d.object === 'error') {
@@ -302,5 +303,5 @@ async function clearChildren(id, H) {
     for (const b of (d.results || [])) { if (b.type !== 'child_page') ids.push(b.id); }
     cursor = d.has_more ? d.next_cursor : null;
   } while (cursor);
-  for (const bid of ids) { try { await fetch('https://api.notion.com/v1/blocks/' + bid, { method: 'DELETE', headers: H }); } catch (e) {} }
+  for (const bid of ids) { try { await notionFetch('https://api.notion.com/v1/blocks/' + bid, { method: 'DELETE', headers: H }); } catch (e) {} }
 }

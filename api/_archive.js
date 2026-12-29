@@ -11,6 +11,7 @@
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { BLOB, SOURCE, SHA16 } from './_history-2026.js';
+import { notionFetch } from './_notion-fetch.js';
 
 export const KEY_PAGE = (process.env.HISTORY_KEY_PAGE || '3f4eb411ed7a8138b0a3e8df57fde8c1').replace(/-/g, '');
 const KEY_RE = /archive-key:\s*([A-Za-z0-9_-]{40,})/;
@@ -53,7 +54,7 @@ export function decryptArchive(keyB64url, blob = BLOB) {
 
 async function readKey(H) {
   if (process.env.HISTORY_KEY) return process.env.HISTORY_KEY.trim();
-  const r = await fetch('https://api.notion.com/v1/blocks/' + KEY_PAGE + '/children?page_size=100', { headers: H });
+  const r = await notionFetch('https://api.notion.com/v1/blocks/' + KEY_PAGE + '/children?page_size=100', { headers: H });
   let j = {};
   try { j = await r.json(); } catch (e) { j = {}; }
   if (!r.ok || j.object === 'error') {

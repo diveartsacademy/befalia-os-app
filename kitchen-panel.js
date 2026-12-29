@@ -121,7 +121,12 @@
       writeDesk(d);
       applyDesk(d);
     })
-      .catch(function (e) { S.err = e.message; S.loading = false; draw(); });
+      .catch(function (e) {
+      S.loading = false;
+      if (S.data) { S.msg = 'Refreshing…'; S.err = ''; }
+      else S.err = e.message;
+      draw();
+    });
   }
 
   function act(body) {
@@ -271,10 +276,23 @@
       S.pollTimer = setTimeout(pumpPhotos, Math.max(1, (e && e.retryAfter) || 46) * 1000);
     });
   }
+  function visibleRecipes() {
+    var all = recipes().filter(function (r) { return r.status !== 'Archived'; });
+    if (S.recipeId) return all.filter(function (r) { return r.id === S.recipeId; });
+    if (S.area === 'kai') return all.filter(function (r) { return r.audience === 'Kai'; });
+    if (S.area === 'library' || S.area === 'master' || S.area === 'daily' || S.area === 'dash') {
+      return all.filter(function (r) { return r.audience !== 'Kai'; });
+    }
+    return [];
+  }
   function fillPhotos() {
     if (S.filling || !S.data || S.data.needsSetup) return;
-    var missing = recipes().filter(function (r) { return r.status !== 'Archived' && !durable(r.cover); });
+    var missing = visibleRecipes().filter(function (r) { return !durable(r.cover); });
     if (!missing.length) return;
+    var last = 0;
+    try { last = Number(localStorage.getItem('plos_kitchen_photo_at') || 0) || 0; } catch (e) { last = 0; }
+    if (Date.now() - last < 10 * 60 * 1000) return;
+    try { localStorage.setItem('plos_kitchen_photo_at', String(Date.now())); } catch (e) { /* storage blocked */ }
     S.filling = true;
     api('POST', { kitchen: true, action: 'ensurePhotos' }).then(function (d) {
       S.filling = false;

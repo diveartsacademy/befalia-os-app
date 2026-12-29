@@ -218,16 +218,37 @@
     drawAll();
   }
 
-  function load() {
+  function readHome() {
+    try {
+      var d = JSON.parse(localStorage.getItem('plos_home_desk') || 'null');
+      return d && d.ok !== false ? d : null;
+    } catch (e) { return null; }
+  }
+  function writeHome(d) {
+    try { if (d && d.ok !== false) localStorage.setItem('plos_home_desk', JSON.stringify(d)); } catch (e) { /* quota */ }
+  }
+  function load(attempt) {
     if (S.loading) return;
+    var cached = readHome();
+    if (cached && !S.data) { S.data = cached; S.msg = 'Refreshing…'; drawAll(); }
     S.loading = true;
     drawReminder();
-    api('GET').then(function (x) { S.loading = false; apply(x); }).catch(function (e) {
+    api('GET').then(function (x) {
+      S.loading = false;
+      if (x && x.j && x.j.ok !== false) writeHome(x.j);
+      apply(x);
+    }).catch(function (e) {
       S.loading = false;
       if (e && e.message === 'key') return;
-      S.err = 'Could not load Home.';
-      S.data = S.data || { reminder: { text: 'You are loved. You are worthy. You are amazing.' }, topics: [], picks: [], learned: [], resurface: [], ahead: [], keys: {} };
-      drawAll();
+      var saved = S.data || readHome();
+      if (saved) { S.data = saved; S.err = ''; S.msg = 'Refreshing…'; drawAll(); }
+      else {
+        S.err = 'Could not load Home.';
+        S.data = { reminder: { text: 'You are loved. You are worthy. You are amazing.' }, topics: [], picks: [], learned: [], resurface: [], ahead: [], keys: {} };
+        drawAll();
+      }
+      var n = attempt || 0;
+      if (n < 3) setTimeout(function () { load(n + 1); }, 1500 * Math.pow(2, n));
     });
   }
 

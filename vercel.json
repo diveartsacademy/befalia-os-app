@@ -1,4 +1,5 @@
 {
+  "buildCommand": "node scripts/write-build.mjs",
   "rewrites": [
     { "source": "/favicon.ico", "destination": "/icons/icon-192.png" },
     { "source": "/api/social", "destination": "/api/notion?social=1" },

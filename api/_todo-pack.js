@@ -14,6 +14,7 @@
 // cannot log the same click twice. A failed Notion call gives the click back
 // (todo_release) and it is tried again on the next load.
 import { TASKS_DB, buildProps } from './tasks.js';
+import { notionFetch } from './_notion-fetch.js';
 
 const NOTION = 'https://api.notion.com/v1';
 const VERSION = '2022-06-28';
@@ -58,7 +59,7 @@ function headers() {
 }
 
 async function notion(path, opts) {
-  const r = await fetch(NOTION + path, { method: opts.method, headers: headers(), body: opts.body ? JSON.stringify(opts.body) : undefined });
+  const r = await notionFetch(NOTION + path, { method: opts.method, headers: headers(), body: opts.body ? JSON.stringify(opts.body) : undefined });
   let d = {};
   try { d = await r.json(); } catch (e) { d = {}; }
   if (!r.ok || d.object === 'error') throw new Error('Notion: ' + ((d && d.message) || ('HTTP ' + r.status)));

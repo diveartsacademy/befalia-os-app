@@ -11,6 +11,7 @@
 import { requireKey } from './_auth.js';
 import { witaDate } from './tasks.js';
 import { mapSub, summarize } from './_subs.js';
+import { notionFetch } from './_notion-fetch.js';
 
 export const SUBS_DB = (process.env.SUBS_DB_ID || 'b60c4bae06b74e8a98efe6ee3fba9e2d').replace(/-/g, '');
 const NOTION = 'https://api.notion.com/v1';
@@ -23,7 +24,7 @@ async function readAll(token) {
   for (let i = 0; i < 5; i++) {
     const q = { page_size: 100 };
     if (cursor) q.start_cursor = cursor;
-    const r = await fetch(NOTION + '/databases/' + SUBS_DB + '/query', { method: 'POST', headers: H, body: JSON.stringify(q) });
+    const r = await notionFetch(NOTION + '/databases/' + SUBS_DB + '/query', { method: 'POST', headers: H, body: JSON.stringify(q) });
     let d = {};
     try { d = await r.json(); } catch (e) { d = {}; }
     if (!r.ok || d.object === 'error') {

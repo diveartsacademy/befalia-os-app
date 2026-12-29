@@ -28,6 +28,7 @@
 // (SOCIAL_DB_ID overrides the find-or-create). Not DiveArts public.social_metrics.
 // Platform keys and refreshed tokens never leave the server.
 import { requireKey } from './_auth.js';
+import { notionFetch } from './_notion-fetch.js';
 import { cronAuthorized } from './_daily.js';
 import {
   DB_TITLE, SOCIAL_PAGE, IDEAS_PAGE, databaseSchema, chooseDb, witaDate, notionUrl,
@@ -63,7 +64,7 @@ function redirect(res, url) {
 }
 
 async function notion(path, H, opts = {}) {
-  const r = await fetch(NOTION + path, {
+  const r = await notionFetch(NOTION + path, {
     method: opts.method || 'GET',
     headers: H,
     body: opts.body ? JSON.stringify(opts.body) : undefined,
@@ -225,7 +226,7 @@ async function writeVault(H, data) {
   }
   const blocks = await notion('/blocks/' + current.id + '/children?page_size=20', H);
   for (const b of blocks.results || []) {
-    try { await fetch(NOTION + '/blocks/' + nid(b.id), { method: 'DELETE', headers: H }); } catch (e) {}
+    try { await notionFetch(NOTION + '/blocks/' + nid(b.id), { method: 'DELETE', headers: H }); } catch (e) {}
   }
   await notion('/blocks/' + current.id + '/children', H, { method: 'PATCH', body: { children: [code] } });
   vaultCache = { id: current.id, data };
