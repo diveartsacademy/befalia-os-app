@@ -44,6 +44,11 @@ export async function writeDeskCache(key, payload, tag) {
 
 export async function clearDeskCache(key, tag) {
   mem.delete(key);
+  if (tag) {
+    for (const existing of Array.from(mem.keys())) {
+      if (existing === tag || existing.indexOf(tag + ':') === 0) mem.delete(existing);
+    }
+  }
   const cache = await runtimeCache();
   if (!cache) return;
   try {

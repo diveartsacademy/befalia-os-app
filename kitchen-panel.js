@@ -25,6 +25,11 @@
   };
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function recipeName(r) {
+    var name = String((r && r.name) || '').trim();
+    if (!name) name = String((r && (r.title || r.altName)) || '').trim();
+    return name || 'Recipe';
+  }
   function headers() { return (typeof osHeaders === 'function') ? osHeaders() : { 'Content-Type': 'application/json' }; }
   function unauth() { if (typeof osUnauthorised === 'function') osUnauthorised(); }
   function toast(msg) { S.msg = msg || ''; }
@@ -220,7 +225,7 @@
   }
   function recipeMini(r, extra) {
     r = liveRecipe(r) || r;
-    return recipePhoto(r, extra) + '<p><b>' + esc(r.name) + '</b></p><p class="k-muted">' + esc(r.status) + ' · ' + esc(r.cuisine || '') + '</p><button class="k-btn" data-act="open" data-id="' + esc(r.id) + '">Open recipe</button>';
+    return recipePhoto(r, extra) + '<p><b>' + esc(recipeName(r)) + '</b></p><p class="k-muted">' + esc(r.status) + ' · ' + esc(r.cuisine || '') + '</p><button class="k-btn" data-act="open" data-id="' + esc(r.id) + '">Open recipe</button>';
   }
   function armPhotos() {
     var root = document.getElementById(ROOT);
@@ -355,7 +360,7 @@
       '</select><button class="k-btn" data-act="view" data-id="grid">Grid</button><button class="k-btn" data-act="view" data-id="list">List</button><button class="k-btn gold" data-act="new">Add recipe</button></div>' +
       (masterOnly ? '<div class="k-row"><button class="k-btn gold" data-act="exportbook">Export master cookbook</button></div>' : '') +
       '<div class="' + (S.view === 'list' ? 'k-list' : 'k-grid') + '">' + (list.length ? list.map(function (r) {
-        return '<div class="k-card">' + recipePhoto(r) + '<div><h3>' + esc(r.name) + '</h3><p class="k-muted">' + esc(r.status) + ' · ' + esc(r.mealType || '') + (r.proposed ? ' · proposed / untested' : '') + '</p>' + badges(r.badges) +
+        return '<div class="k-card">' + recipePhoto(r) + '<div><h3>' + esc(recipeName(r)) + '</h3><p class="k-muted">' + esc(r.status) + ' · ' + esc(r.mealType || '') + (r.proposed ? ' · proposed / untested' : '') + '</p>' + badges(r.badges) +
           '<div class="k-row"><button class="k-btn" data-act="open" data-id="' + esc(r.id) + '">Open</button><button class="k-btn" data-act="cook" data-id="' + esc(r.id) + '">Cook</button></div></div></div>';
       }).join('') : '<div class="k-card"><p class="k-muted">No recipes in this view yet.</p></div>') + '</div>';
   }

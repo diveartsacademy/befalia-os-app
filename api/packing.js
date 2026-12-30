@@ -20,6 +20,7 @@
 // KEY_BEFALIA_OS, a different key from the one DiveArts OS holds, so either can
 // be revoked alone). Never sent to the browser. Missing env -> 503 saying which.
 import { requireKey } from './_auth.js';
+import { readDeskCache, writeDeskCache, clearDeskCache } from './_desk-cache.js';
 
 const BY = 'Befa';
 
@@ -58,13 +59,29 @@ export default async function handler(req, res) {
   if (req.method === 'GET') {
     const date = String((req.query && req.query.date) || '').trim();
     if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ ok: false, error: 'Bad date.' });
+    const cacheKey = 'packing:' + (date || 'today');
+    const cached = await readDeskCache(cacheKey);
+    if (cached && cached.payload) {
+      res.status(200).json(Object.assign({}, cached.payload, { cached: true }));
+      if (Date.now() - cached.at >= 30000) {
+        const qs = new URLSearchParams({ action: 'cards', key: process.env.PACK_KEY, who: BY });
+        if (date) qs.set('date', date);
+        brain({ method: 'GET' }, qs.toString()).then((out) => {
+          if (out && out.ok) return writeDeskCache(cacheKey, { ...out, you: BY }, 'packing');
+        }).catch(() => {});
+      }
+      return;
+    }
     const qs = new URLSearchParams({ action: 'cards', key: process.env.PACK_KEY, who: BY });
     if (date) qs.set('date', date);
     const out = await brain({ method: 'GET' }, qs.toString());
-    return res.status(out.ok ? 200 : 502).json({ ...out, you: BY });
+    const payload = { ...out, you: BY };
+    if (out.ok) await writeDeskCache(cacheKey, payload, 'packing');
+    return res.status(out.ok ? 200 : 502).json(payload);
   }
 
   if (req.method === 'POST') {
+    await clearDeskCache('packing:today', 'packing');
     let b = req.body;
     if (typeof b === 'string') { try { b = JSON.parse(b); } catch (e) { return res.status(400).json({ ok: false, error: 'Body is not JSON.' }); } }
     b = b || {};
