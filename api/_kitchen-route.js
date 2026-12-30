@@ -283,8 +283,10 @@ async function writeDeskCache(db, payload) {
   const cache = await runtimeCache();
   if (!cache) return;
   try {
-    await cache.set(key, { at: deskMem.at, payload }, { ttl: 180, tags: ['kitchen-desk'], name: 'kitchen-desk' });
-  } catch (e) { /* the next cold load still reads Notion */ }
+    await cache.set(key, { at: deskMem.at, payload }, { ttl: 600, tags: ['kitchen-desk'], name: 'kitchen-desk' });
+  } catch (e) {
+    console.log('kitchen-load', 'cache-write-failed', String(e && e.message || e).slice(0, 80));
+  }
 }
 
 async function clearDeskCache() {
@@ -720,6 +722,18 @@ export default async function handler(req, res) {
     const H = headers(true);
 
     if (req.method === 'GET') {
+      const q0 = req.query || {};
+      const envDb = nid(process.env.KITCHEN_DB_ID) || dbCache;
+      if (!q0.id && envDb) {
+        const early = await readDeskCache(envDb);
+        if (early && early.payload) {
+          send(res, 200, cachedDesk(early));
+          if (Date.now() - early.at >= DESK_FRESH_MS) {
+            refreshDesk(envDb, H).catch((e) => console.log('kitchen-load', 'refresh-failed', String(e && e.message || e).slice(0, 80)));
+          }
+          return;
+        }
+      }
       const db = await resolveDb(H, { create: false });
       if (!db) {
         send(res, 200, deskPayload({
