@@ -327,6 +327,7 @@ async function loadState(db, H, prefs) {
     const blocks = pages[i].blocks;
     if (row.kind === 'Recipe') {
       const recipe = Object.assign({ notionId: row.notionId }, body);
+      if (!String(recipe.name || '').trim()) recipe.name = String(row.title || '').trim() || 'Recipe';
       if (row.photo) recipe.cover = row.photo;
       if (!isDurablePhoto(recipe.cover)) {
         const img = (blocks || []).find((b) => b && b.type === 'image' && b.image && b.image.file && b.image.file.url);

@@ -345,6 +345,7 @@ await t('17 kitchen panel exposes the main areas and cooking controls', async ()
   const fs = await import('node:fs');
   const src = fs.readFileSync(new URL('../kitchen-panel.js', import.meta.url), 'utf8');
   assert.match(src, /ensurePhotos/);
+  assert.match(src, /function recipeName/);
   assert.match(src, /regenPhoto/);
   assert.match(src, /uploadPhoto/);
   assert.match(src, /k-photo/);

@@ -153,14 +153,22 @@
   /* Never reload while a tick is saving: the reload could read the sheet just
      before the tick lands and put the item back as unticked on screen. The
      reload runs as soon as the last tick has answered. */
+  function readPack() {
+    try {
+      var j = JSON.parse(localStorage.getItem('plos_packing') || 'null');
+      return j && j.ok ? j : null;
+    } catch (e) { return null; }
+  }
   function load() {
     if (Object.keys(BUSY).length) { AGAIN = true; return; }
     if (LOADING) return;
-    LOADING = true; render();
+    var cached = readPack();
+    if (cached && !DATA) { DATA = cached; ERR = ''; }
+    LOADING = !DATA; render();
     fetch(API, { method: 'GET', credentials: 'same-origin', cache: 'no-store', headers: headers() })
       .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The packing list answered with HTTP ' + r.status + '.' }; }); })
       .then(function (j) {
-        if (j && j.ok) { DATA = j; ERR = ''; }
+        if (j && j.ok) { DATA = j; ERR = ''; try { localStorage.setItem('plos_packing', JSON.stringify(j)); } catch (e) {} }
         else { ERR = (j && j.error) || 'The packing list could not be read.'; if (j && j.notConnected) ERR = 'NC:' + ERR; }
       })
       .catch(function () { ERR = 'The packing list could not be reached. Check the connection and tap Refresh.'; })
@@ -547,7 +555,7 @@
 
   function start() {
     mo.observe(document.body, { childList: true, subtree: true });
-    load();
+    setTimeout(load, 0);
     timer = setInterval(function () { if (!document.hidden && !FORM) load(); }, REFRESH_MS);
     document.addEventListener('visibilitychange', function () { if (!document.hidden && !FORM) load(); });
   }
