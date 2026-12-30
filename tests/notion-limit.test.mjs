@@ -40,6 +40,7 @@ assert.match(html, /Refreshing…/);
 assert.match(html, /loadBuildId/);
 assert.match(html, /loadLifeAreas/);
 assert.match(html, /tdLoadHome/);
+assert.match(html, /tdApi\('today'\)/);
 assert.match(html, /mobile-web-app-capable/);
 assert.match(home, /plos_home_desk/);
 assert.match(kitchen, /plos_kitchen_photo_at/);

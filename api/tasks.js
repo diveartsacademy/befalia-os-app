@@ -187,11 +187,12 @@ function explain(d, status) {
   return 'Notion error: ' + ((d && d.message) || ('HTTP ' + status));
 }
 
-async function listAll(H) {
+async function listAll(H, filter) {
   const pages = [];
   let cursor;
   for (let i = 0; i < 30; i++) { // 3000 tasks is far beyond today's ~250, and stops a runaway loop
     const body = { page_size: 100, sorts: [{ timestamp: 'created_time', direction: 'ascending' }] };
+    if (filter) body.filter = filter;
     if (cursor) body.start_cursor = cursor;
     const d = await notion('/databases/' + TASKS_DB + '/query', H, { method: 'POST', body });
     for (const pg of d.results || []) pages.push(pg);
@@ -199,6 +200,30 @@ async function listAll(H) {
     cursor = d.next_cursor;
   }
   return { pages, complete: false };
+}
+
+function todayFilter(today) {
+  return {
+    or: [
+      { and: [
+        { property: P.done, checkbox: { equals: false } },
+        { property: P.status, select: { does_not_equal: 'Parked' } },
+        { or: [
+          { property: P.date, date: { on_or_before: today } },
+          { property: P.urgent, checkbox: { equals: true } },
+          { property: P.priority, checkbox: { equals: true } },
+          { property: P.status, select: { equals: 'Doing' } },
+        ] },
+      ] },
+      { property: P.completedOn, date: { equals: today } },
+    ],
+  };
+}
+
+async function listToday(H, today) {
+  const loaded = await listAll(H, todayFilter(today));
+  const pages = loaded.pages.filter((p) => !p.archived && !p.in_trash).map(mapPage);
+  return { pages, complete: loaded.complete };
 }
 
 async function sectionOptions(H) {
@@ -419,7 +444,32 @@ export default async function handler(req, res) {
 
   try {
     if (body.action === 'ping') { res.status(200).json({ ok: true }); return; }
-    if (body.action !== 'list') await clearDeskCache('tasks-list:' + today, 'tasks-list');
+    if (body.action !== 'list' && body.action !== 'today') {
+      await clearDeskCache('tasks-list:' + today, 'tasks-list');
+      await clearDeskCache('tasks-today:' + today, 'tasks-today');
+    }
+    if (body.action === 'today') {
+      const cacheKey = 'tasks-today:' + today;
+      const cached = await readDeskCache(cacheKey);
+      if (cached && cached.payload) {
+        res.status(200).json(Object.assign({}, cached.payload, { cached: true }));
+        if (Date.now() - cached.at >= 30000) {
+          listToday(H, today).then((ran) => writeDeskCache(cacheKey, {
+            today, tz: TZ, complete: ran.complete !== false, sections: [], areas: AREAS,
+            tasks: ran.pages || [], daily: { templates: [] }, todayOnly: true,
+          }, 'tasks-today')).catch(() => {});
+        }
+        return;
+      }
+      const ran = await listToday(H, today);
+      const payload = {
+        today, tz: TZ, complete: ran.complete !== false, sections: [], areas: AREAS,
+        tasks: ran.pages || [], daily: { templates: [] }, todayOnly: true,
+      };
+      await writeDeskCache(cacheKey, payload, 'tasks-today');
+      res.status(200).json(payload);
+      return;
+    }
     if (body.action === 'list') {
       const cacheKey = 'tasks-list:' + today;
       const cached = await readDeskCache(cacheKey);

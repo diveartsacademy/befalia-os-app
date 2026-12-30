@@ -355,13 +355,13 @@
       if (S.q && (r.name + ' ' + (r.tags || []).join(' ')).toLowerCase().indexOf(S.q.toLowerCase()) === -1) return false;
       return r.status !== 'Archived';
     });
-    return '<div class="k-row"><input class="k-field" data-field="q" placeholder="Search recipes" value="' + esc(S.q) + '"><select class="k-field" data-field="status"><option value="">All statuses</option>' +
+    return '<div class="k-row"><input class="k-field" id="k-search" name="k-search" data-field="q" placeholder="Search recipes" value="' + esc(S.q) + '"><select class="k-field" data-field="status"><option value="">All statuses</option>' +
       ['Wishlist', 'To Try', 'Planned', 'Tried', 'Needs Improvement', 'Testing Again', 'Approved', 'Master Recipe'].map(function (s) { return '<option' + (S.status === s ? ' selected' : '') + '>' + s + '</option>'; }).join('') +
       '</select><button class="k-btn" data-act="view" data-id="grid">Grid</button><button class="k-btn" data-act="view" data-id="list">List</button><button class="k-btn gold" data-act="new">Add recipe</button></div>' +
       (masterOnly ? '<div class="k-row"><button class="k-btn gold" data-act="exportbook">Export master cookbook</button></div>' : '') +
       '<div class="' + (S.view === 'list' ? 'k-list' : 'k-grid') + '">' + (list.length ? list.map(function (r) {
-        return '<div class="k-card">' + recipePhoto(r) + '<div><h3>' + esc(recipeName(r)) + '</h3><p class="k-muted">' + esc(r.status) + ' · ' + esc(r.mealType || '') + (r.proposed ? ' · proposed / untested' : '') + '</p>' + badges(r.badges) +
-          '<div class="k-row"><button class="k-btn" data-act="open" data-id="' + esc(r.id) + '">Open</button><button class="k-btn" data-act="cook" data-id="' + esc(r.id) + '">Cook</button></div></div></div>';
+        return '<div class="k-card" data-act="open" data-id="' + esc(r.id) + '">' + recipePhoto(r) + '<div><h3>' + esc(recipeName(r)) + '</h3><p class="k-muted">' + esc(r.status) + ' · ' + esc(r.mealType || '') + (r.proposed ? ' · proposed / untested' : '') + '</p>' + badges(r.badges) +
+          '<div class="k-row"><button type="button" class="k-btn" data-act="open" data-id="' + esc(r.id) + '">Open</button><button type="button" class="k-btn" data-act="cook" data-id="' + esc(r.id) + '">Cook</button></div></div></div>';
       }).join('') : '<div class="k-card"><p class="k-muted">No recipes in this view yet.</p></div>') + '</div>';
   }
 
@@ -502,6 +502,7 @@
     var root = document.getElementById(ROOT);
     if (!root) return;
     css();
+    if (S.press && S.data) { S.redraw = true; return; }
     if (S.loading && !S.data) { root.innerHTML = '<p class="k-muted">Loading Kitchen…</p>'; return; }
     if (S.err && !S.data) { root.innerHTML = '<p class="k-muted">' + esc(S.err) + '</p><button class="k-btn" data-act="reload">Reload</button>'; return; }
     var html = nav();
@@ -539,7 +540,7 @@
     if (actName === 'area') { S.area = id; S.recipeId = ''; rememberArea(); draw(); }
     else if (actName === 'setup') act({ action: 'bootstrap' });
     else if (actName === 'reload') load();
-    else if (actName === 'open') { S.recipeId = id; S.servings = 0; draw(); }
+    else if (actName === 'open') { S.recipeId = id || (b.closest('[data-id]') && b.closest('[data-id]').getAttribute('data-id')) || ''; S.servings = 0; S.press = false; S.redraw = false; draw(); }
     else if (actName === 'back') { S.recipeId = ''; draw(); }
     else if (actName === 'view') { S.view = id; draw(); }
     else if (actName === 'filter') { S.filter = id; act({ action: 'reco', filter: id === 'kai' ? 'kai' : id }); }
@@ -627,6 +628,8 @@
   function bind(root) {
     if (root.dataset.bound) return;
     root.dataset.bound = '1';
+    root.addEventListener('pointerdown', function () { S.press = true; });
+    root.addEventListener('pointerup', function () { setTimeout(function () { S.press = false; if (S.redraw) { S.redraw = false; draw(); } }, 0); });
     root.addEventListener('click', onClick);
     root.addEventListener('input', onInput);
     root.addEventListener('change', onInput);
