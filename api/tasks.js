@@ -202,26 +202,53 @@ async function listAll(H, filter) {
   return { pages, complete: false };
 }
 
-function todayFilter(today) {
-  return {
-    or: [
-      { and: [
-        { property: P.done, checkbox: { equals: false } },
-        { property: P.status, select: { does_not_equal: 'Parked' } },
-        { or: [
-          { property: P.date, date: { on_or_before: today } },
-          { property: P.urgent, checkbox: { equals: true } },
-          { property: P.priority, checkbox: { equals: true } },
-          { property: P.status, select: { equals: 'Doing' } },
-        ] },
-      ] },
-      { property: P.completedOn, date: { equals: today } },
-    ],
-  };
+function propCondition(schema, name, clause) {
+  const type = schema && schema[name] && schema[name].type;
+  if (!type || !clause) return null;
+  return { property: name, [type]: clause };
+}
+
+export function buildTodayFilter(schema, today) {
+  const done = propCondition(schema, P.done, { equals: false });
+  const notParked = propCondition(schema, P.status, { does_not_equal: 'Parked' });
+  const doing = propCondition(schema, P.status, { equals: 'Doing' });
+  const due = propCondition(schema, P.date, { on_or_before: today });
+  const urgent = propCondition(schema, P.urgent, { equals: true });
+  const priority = propCondition(schema, P.priority, { equals: true });
+  const completed = propCondition(schema, P.completedOn, { equals: today });
+  const open = [done, notParked].filter(Boolean);
+  const branches = [];
+  if (due) branches.push({ and: open.concat([due]) });
+  if (urgent) branches.push({ and: open.concat([urgent]) });
+  if (priority) branches.push({ and: open.concat([priority]) });
+  if (doing) branches.push({ and: [done, doing].filter(Boolean) });
+  if (completed) branches.push(completed);
+  if (!branches.length) return null;
+  return branches.length === 1 ? branches[0] : { or: branches };
+}
+
+export function todayFilterShapeOk(filter) {
+  const branches = filter && filter.or ? filter.or : (filter ? [filter] : []);
+  if (!branches.length) return false;
+  return branches.every((branch) => {
+    const parts = branch && branch.and ? branch.and : [branch];
+    return parts.length > 0 && parts.every((part) => {
+      if (!part || !part.property) return false;
+      const keys = Object.keys(part).filter((k) => k !== 'property');
+      return keys.length === 1 && part[keys[0]] && typeof part[keys[0]] === 'object';
+    });
+  });
 }
 
 async function listToday(H, today) {
-  const loaded = await listAll(H, todayFilter(today));
+  const db = await notion('/databases/' + TASKS_DB, H);
+  const filter = buildTodayFilter(db.properties || {}, today);
+  if (!filter || !todayFilterShapeOk(filter)) {
+    const e = new Error('The today task filter does not match the Tasks database.');
+    e.status = 502;
+    throw e;
+  }
+  const loaded = await listAll(H, filter);
   const pages = loaded.pages.filter((p) => !p.archived && !p.in_trash).map(mapPage);
   return { pages, complete: loaded.complete };
 }

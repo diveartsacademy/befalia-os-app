@@ -38,6 +38,19 @@ let photoBusy = false;
 const DESK_FRESH_MS = 45000;
 export function resetDbCache() { dbCache = null; deskMem = null; photoBusy = false; deskRefresh = null; }
 
+export async function prewarmDesk() {
+  if (!process.env.NOTION_TOKEN) return false;
+  const H = headers(true);
+  const db = await resolveDb(H, { create: false });
+  if (!db) return false;
+  await rememberDbId(db);
+  const cached = await readDeskCache(db);
+  if (cached && cached.payload) return true;
+  const { state } = await loadState(db, H);
+  await writeDeskCache(db, deskPayload(state, db));
+  return true;
+}
+
 function nid(s) { return String(s || '').replace(/-/g, ''); }
 
 function send(res, status, body) {
@@ -262,6 +275,29 @@ async function runtimeCache() {
   }
 }
 
+async function rememberDbId(id) {
+  const clean = nid(id);
+  if (!clean) return;
+  dbCache = clean;
+  const cache = await runtimeCache();
+  if (!cache) return;
+  try { await cache.set('kitchen-db-id', clean, { ttl: 86400, name: 'kitchen-db-id' }); } catch (e) { /* the next lookup can find it again */ }
+}
+
+async function cachedDbId() {
+  const envId = nid(process.env.KITCHEN_DB_ID);
+  if (envId) return envId;
+  if (dbCache) return dbCache;
+  const cache = await runtimeCache();
+  if (!cache) return '';
+  try {
+    const hit = await cache.get('kitchen-db-id');
+    const id = nid(typeof hit === 'string' ? hit : '');
+    if (id) dbCache = id;
+    return id;
+  } catch (e) { return ''; }
+}
+
 async function readDeskCache(db) {
   const key = deskKey(db);
   if (deskMem && deskMem.key === key && deskMem.payload) return deskMem;
@@ -330,6 +366,9 @@ async function loadState(db, H, prefs) {
     if (row.kind === 'Recipe') {
       const recipe = Object.assign({ notionId: row.notionId }, body);
       if (!String(recipe.name || '').trim()) recipe.name = String(row.title || '').trim() || 'Recipe';
+      if (!String(recipe.id || '').trim()) recipe.id = String(row.recipeId || row.notionId || '').trim();
+      if (!recipe.status) recipe.status = row.status || 'To Try';
+      if (!recipe.audience) recipe.audience = row.audience || 'Human';
       if (row.photo) recipe.cover = row.photo;
       if (!isDurablePhoto(recipe.cover)) {
         const img = (blocks || []).find((b) => b && b.type === 'image' && b.image && b.image.file && b.image.file.url);
@@ -723,7 +762,7 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET') {
       const q0 = req.query || {};
-      const envDb = nid(process.env.KITCHEN_DB_ID) || dbCache;
+      const envDb = await cachedDbId();
       if (!q0.id && envDb) {
         const early = await readDeskCache(envDb);
         if (early && early.payload) {
@@ -735,6 +774,7 @@ export default async function handler(req, res) {
         }
       }
       const db = await resolveDb(H, { create: false });
+      if (db) await rememberDbId(db);
       if (!db) {
         send(res, 200, deskPayload({
           recipes: [], versions: [], logs: [], plans: [], shops: [], pantry: [],

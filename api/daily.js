@@ -30,6 +30,10 @@ export default async function handler(req, res) {
     if (!ran.ok) { res.status(502).json({ ok: false, today: ran.today, error: ran.error || 'Daily tasks were not written' }); return; }
     let home = null;
     try { home = await runHomeDaily(); } catch (e) { home = { ok: false }; }
+    try {
+      const kitchen = await import('./_kitchen-route.js');
+      if (typeof kitchen.prewarmDesk === 'function') await kitchen.prewarmDesk();
+    } catch (e) { /* the morning list matters more than a warm Kitchen cache */ }
     // Counts only. The cron log does not need the task names.
     res.status(200).json({
       ok: true,
