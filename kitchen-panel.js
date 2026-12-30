@@ -163,7 +163,8 @@
   }
 
   function recipes() { return (S.data && S.data.recipes) || []; }
-  function recipe() { return recipes().filter(function (r) { return r.id === S.recipeId; })[0]; }
+  function recipeKey(r) { return String((r && (r.id || r.notionId || r.recipeId)) || ''); }
+  function recipe() { return recipes().filter(function (r) { return recipeKey(r) === S.recipeId; })[0]; }
   function human() { return recipes().filter(function (r) { return r.audience !== 'Kai'; }); }
 
   function badges(list) {
@@ -360,14 +361,14 @@
       '</select><button class="k-btn" data-act="view" data-id="grid">Grid</button><button class="k-btn" data-act="view" data-id="list">List</button><button class="k-btn gold" data-act="new">Add recipe</button></div>' +
       (masterOnly ? '<div class="k-row"><button class="k-btn gold" data-act="exportbook">Export master cookbook</button></div>' : '') +
       '<div class="' + (S.view === 'list' ? 'k-list' : 'k-grid') + '">' + (list.length ? list.map(function (r) {
-        return '<div class="k-card" data-act="open" data-id="' + esc(r.id) + '">' + recipePhoto(r) + '<div><h3>' + esc(recipeName(r)) + '</h3><p class="k-muted">' + esc(r.status) + ' · ' + esc(r.mealType || '') + (r.proposed ? ' · proposed / untested' : '') + '</p>' + badges(r.badges) +
-          '<div class="k-row"><button type="button" class="k-btn" data-act="open" data-id="' + esc(r.id) + '">Open</button><button type="button" class="k-btn" data-act="cook" data-id="' + esc(r.id) + '">Cook</button></div></div></div>';
+        return '<div class="k-card" data-act="open" data-id="' + esc(recipeKey(r)) + '">' + recipePhoto(r) + '<div><h3>' + esc(recipeName(r)) + '</h3><p class="k-muted">' + esc(r.status || 'To Try') + (r.mealType ? ' · ' + esc(r.mealType) : '') + (r.proposed ? ' · proposed / untested' : '') + '</p>' + badges(r.badges) +
+          '<div class="k-row"><button type="button" class="k-btn" data-act="open" data-id="' + esc(recipeKey(r)) + '">Open</button><button type="button" class="k-btn" data-act="cook" data-id="' + esc(recipeKey(r)) + '">Cook</button></div></div></div>';
       }).join('') : '<div class="k-card"><p class="k-muted">No recipes in this view yet.</p></div>') + '</div>';
   }
 
   function detail() {
     var r = recipe();
-    if (!r) return library(false);
+    if (!r) return '<button class="k-btn" data-act="back">Back</button><div class="k-card"><p class="k-muted">That recipe is not in this view.</p></div>';
     var servings = S.servings || r.servings || 2;
     var ings = (r.ingredients || []).map(function (i) {
       var q = i.scaledQuantity != null ? i.scaledQuantity : i.quantity;
@@ -376,7 +377,7 @@
     var steps = (r.steps || []).map(function (s) { return '<li>' + esc(s.text) + '</li>'; }).join('');
     var n = r.nutrition || {};
     var per = n.perServing || {};
-    return '<button class="k-btn" data-act="back">Back</button><div class="k-card">' + recipePhoto(r, ' k-detail-photo') + '<h3>' + esc(r.name) + '</h3><p class="k-muted">' + esc(r.description || '') + '</p>' +
+    return '<button class="k-btn" data-act="back">Back</button><div class="k-card">' + recipePhoto(r, ' k-detail-photo') + '<h3>' + esc(recipeName(r)) + '</h3><p class="k-muted">' + esc(r.description || '') + '</p>' +
       '<div class="k-row"><button class="k-btn" data-act="regenphoto">New photo</button><label class="k-btn" for="k-photo-file">Upload photo</label><input id="k-photo-file" type="file" accept="image/*" style="display:none"></div>' +
       '<p class="k-muted">' + esc(r.status) + (r.altName ? ' · ' + esc(r.altName) : '') + (r.proposed ? ' · AI-proposed and untested' : '') + '</p>' +
       ((r.pendingVerification || []).length ? '<p class="k-muted">Pending verification: ' + esc(r.pendingVerification.join(', ')) + '</p>' : '') +

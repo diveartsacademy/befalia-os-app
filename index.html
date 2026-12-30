@@ -1411,7 +1411,8 @@ async function tdLoad(silent,attempt,opts){
   catch(e){TD.err=String(e.message||e);if(cached||TD.loaded){if(cached&&!TD.loaded)tdApplyList(cached);TD.err='';tdSync('Refreshing…');}const n=attempt||0;if(n<3)setTimeout(()=>tdLoad(true,n+1),1500*Math.pow(2,n));}
   finally{TD.loading=false;tdRenderAll();if(document.getElementById('td-daily-modal'))tdDailyRender();if(typeof fcRender==='function')fcRender();if(!opts.home&&TD.loaded&&!TD.arch&&!TD.archErr)tdLoadArchive();}
 }
-function tdLoadHome(){if(!osKeyGet()||TD.full||TD.loading)return;const cached=tdReadCache();if(cached){tdApplyList(cached);tdRenderHome();}tdApi('today').then(function(j){if(TD.full)return;tdApplyList(j);TD.full=false;TD.loaded=true;tdRenderHome();}).catch(function(){if(!TD.loaded)tdLoad(true,0,{home:true});});}
+function tdLoadHome(){if(!osKeyGet()||TD.full||TD.loading)return;const cached=tdReadCache();if(cached){tdApplyList(cached);tdRenderHome();}tdApi('today').then(function(j){if(TD.full)return;tdApplyList(j);TD.full=false;TD.loaded=true;tdRenderHome();setTimeout(prewarmKitchen,400);}).catch(function(){if(!TD.loaded)tdLoad(true,0,{home:true});});}
+function prewarmKitchen(){if(!osKeyGet()||window.__kitchenWarm)return;window.__kitchenWarm=1;fetch('/api/notion?kitchen=1',{headers:osHeaders()}).then(function(r){return r.json();}).then(function(d){try{if(d&&d.ok&&Array.isArray(d.recipes))localStorage.setItem('plos_kitchen_desk',JSON.stringify(d));}catch(e){}}).catch(function(){});}
 // The 2026 Apple Note history (1 Jan to 9 Oct) is a read-only archive served
 // by /api/tasks 'history'. Loaded once, in the background, after the list.
 async function tdLoadArchive(){
