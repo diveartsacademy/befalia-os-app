@@ -7,6 +7,7 @@ import socialHandler from './_social-route.js';
 import foodHandler from './_food-route.js';
 import relateHandler from './_relate-route.js';
 import kitchenHandler from './_kitchen-route.js';
+import pantryHandler from './_pantry-route.js';
 import chatHandler from './_chat-route.js';
 import homeHandler from './_home-route.js';
 import { notionFetch } from './_notion-fetch.js';
@@ -48,6 +49,16 @@ export function isKitchenRequest(req) {
   return !!(body && body.kitchen === true);
 }
 
+export function isPantryRequest(req) {
+  const q = (req && req.query) || {};
+  if (q.pantry === '1' || q.pantry === 1 || q.pantry === true) return true;
+  const url = String((req && req.url) || '');
+  if (url.indexOf('/api/pantry') !== -1 || url.indexOf('pantry=1') !== -1) return true;
+  let body = req && req.body;
+  if (typeof body === 'string') { try { body = JSON.parse(body || '{}'); } catch (e) { body = null; } }
+  return !!(body && body.pantry === true);
+}
+
 export function isChatRequest(req) {
   const q = (req && req.query) || {};
   if (q.chat === '1' || q.chat === 1 || q.chat === true) return true;
@@ -83,6 +94,7 @@ export default async function handler(req, res) {
   if (isFoodRequest(req)) return foodHandler(req, res);
   if (isRelateRequest(req)) return relateHandler(req, res);
   if (isChatRequest(req)) return chatHandler(req, res);
+  if (isPantryRequest(req)) return pantryHandler(req, res);
   if (isKitchenRequest(req)) return kitchenHandler(req, res);
   if (isHomeRequest(req)) return homeHandler(req, res);
   if (req.method !== 'POST') { res.status(405).json({ error: 'POST only' }); return; }

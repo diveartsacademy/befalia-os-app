@@ -8,6 +8,7 @@
     { "source": "/api/relate", "destination": "/api/notion?relate=1" },
     { "source": "/api/chat", "destination": "/api/notion?chat=1" },
     { "source": "/api/kitchen", "destination": "/api/notion?kitchen=1" },
+    { "source": "/api/pantry", "destination": "/api/notion?pantry=1" },
     { "source": "/api/home", "destination": "/api/notion?home=1" },
     { "source": "/api/reminders", "destination": "/api/tasks?reminders=1" },
     { "source": "/api/siri", "destination": "/api/tasks?siri=1" },

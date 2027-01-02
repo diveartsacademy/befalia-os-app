@@ -21,7 +21,8 @@
     area: 'dash', data: null, err: '', msg: '', loading: false, saving: false,
     recipeId: '', servings: 0, view: 'grid', q: '', status: '', cook: null, filling: false,
     photoQueue: [], photoActive: 0, photoBlobs: {},
-    shopText: '', compare: null, chef: '', chefOut: null, filter: ''
+    shopText: '', compare: null, chef: '', chefOut: null, filter: '',
+    pantry: null, pantryQ: '', pantryLoading: false, scan: null, ideas: null, cookNote: ''
   };
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -69,9 +70,27 @@
       '.k-list .k-photo,.k-list .k-photo-wrap{width:88px;height:88px;margin:0;flex:none}',
       '.k-detail-photo,.k-photo-wrap.k-detail-photo{height:240px}',
       '.k-today-photo,.k-photo-wrap.k-today-photo{width:min(100%,480px);height:auto;aspect-ratio:16/10;max-height:280px}',
+      '.k-soon{border-color:#e8d7a8;box-shadow:0 0 0 1px rgba(232,215,168,.35)}',
+      '.k-amt{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}',
+      '.k-amt button{min-height:40px;padding:8px 10px}',
+      '.k-qty{display:flex;gap:8px;align-items:center;margin-top:8px}',
+      '.k-qty button{min-width:44px}',
       '@media(max-width:720px){.k-grid{grid-template-columns:1fr}.k-nav{top:168px}}'
     ].join('');
     document.head.appendChild(s);
+  }
+
+  function pantryApi(method, body) {
+    return fetch('/api/notion?pantry=1', { method: method, headers: headers(), body: body ? JSON.stringify(Object.assign({ pantry: true }, body)) : undefined })
+      .then(function (r) {
+        if (r.status === 401) { unauth(); throw new Error('OS key refused'); }
+        return r.text().then(function (t) {
+          var j = {};
+          try { j = t ? JSON.parse(t) : {}; } catch (e) { throw new Error('Pantry could not be reached. Try Reload.'); }
+          if (!r.ok || j.error) throw new Error(j.error || 'Pantry request failed');
+          return j;
+        });
+      });
   }
 
   function api(method, body, query) {
@@ -435,11 +454,106 @@
       }).join('') || '<p class="k-muted">No shopping list yet.</p>';
   }
 
+  function pantryCats() {
+    return (S.pantry && S.pantry.categories) || ['Oils & fats', 'Sauces', 'Chili & tomato', 'Spices & seasoning', 'Dry goods', 'Canned', 'Fridge', 'Freezer', 'Fresh produce', 'Drinks', 'Other'];
+  }
+  function pantryAmounts() { return (S.pantry && S.pantry.amounts) || ['Full', 'Half', 'Low', 'Out']; }
+  function pantryItems() {
+    var q = String(S.pantryQ || '').trim().toLowerCase();
+    return ((S.pantry && S.pantry.items) || []).filter(function (item) {
+      if (!q) return true;
+      return String(item.name || '').toLowerCase().indexOf(q) !== -1 || String(item.notes || '').toLowerCase().indexOf(q) !== -1;
+    });
+  }
+  function soon(item) {
+    return S.pantry && (S.pantry.expiring || []).indexOf(item.id) !== -1;
+  }
+  function loadPantry() {
+    if (S.pantryLoading) return Promise.resolve();
+    S.pantryLoading = true;
+    if (!S.pantry) draw();
+    return pantryApi('GET').then(function (d) {
+      S.pantry = d; S.pantryLoading = false; S.err = '';
+      draw();
+    }).catch(function (e) {
+      S.pantryLoading = false; S.err = e.message; draw();
+    });
+  }
+  function pantryAct(body) {
+    S.saving = true; draw();
+    return pantryApi('POST', body).then(function (d) {
+      if (d.items) S.pantry = d;
+      S.msg = d.message || '';
+      S.saving = false;
+      draw();
+      return d;
+    }).catch(function (e) { S.err = e.message; S.saving = false; draw(); });
+  }
+
   function pantry() {
-    return '<div class="k-card"><h3>Add to pantry</h3><input class="k-field" data-field="pname" placeholder="Ingredient"><input class="k-field" data-field="pqty" placeholder="Quantity"><input class="k-field" data-field="punit" placeholder="Unit, e.g. g"><select class="k-field" data-field="ploc"><option>Pantry</option><option>Fridge</option><option>Freezer</option><option>Spice Cabinet</option><option>Kai\'s Food</option></select><button class="k-btn gold" data-act="savepantry">Save item</button>' +
-      '<textarea class="k-field" data-field="pbuy" placeholder="I bought 1 kg of chicken, 2 liters of milk…"></textarea><button class="k-btn" data-act="parsepantry">Read this note</button></div>' +
-      ((S.data && S.data.pantry) || []).map(function (p) { return '<div class="k-card">' + esc(p.name) + ' · ' + esc(p.quantity) + ' ' + esc(p.unit || '') + ' · ' + esc(p.location || '') + (p.expires ? ' · use by ' + esc(p.expires) : '') + '</div>'; }).join('') +
-      '<button class="k-btn" data-act="whatcook">What can I cook?</button><div id="k-what"></div>';
+    if (!S.pantry && !S.pantryLoading) loadPantry();
+    if (S.pantryLoading && !S.pantry) return '<p class="k-muted">Loading pantry…</p>';
+    var cats = pantryCats();
+    var amounts = pantryAmounts();
+    var html = '<div class="k-card"><h3>Pantry</h3><p class="k-muted">What is at home. Items due within 7 days are marked.</p>' +
+      '<input class="k-field" data-field="pantryQ" placeholder="Search pantry" value="' + esc(S.pantryQ) + '">' +
+      '<div class="k-row"><input class="k-field" id="k-pantry-file" type="file" accept="image/*" multiple>' +
+      '<button class="k-btn" data-act="scanpantry">Add from photo</button></div></div>';
+    html += '<div class="k-card"><h3>Add item</h3><input class="k-field" data-field="pname" placeholder="Name">' +
+      '<select class="k-field" data-field="pcat">' + cats.map(function (c) { return '<option>' + esc(c) + '</option>'; }).join('') + '</select>' +
+      '<input class="k-field" data-field="pqty" type="number" min="0" step="0.1" placeholder="Qty">' +
+      '<select class="k-field" data-field="pamt">' + amounts.map(function (a) { return '<option>' + a + '</option>'; }).join('') + '</select>' +
+      '<input class="k-field" data-field="pexp" type="date">' +
+      '<input class="k-field" data-field="pnotes" placeholder="Notes">' +
+      '<button class="k-btn gold" data-act="savepantry">Save item</button></div>';
+    if (S.scan && S.scan.length) {
+      html += '<div class="k-card"><h3>Review photo items</h3><p class="k-muted">Uncheck anything that is wrong, then add the rest. Photos are not stored.</p>' +
+        S.scan.map(function (item, i) {
+          return '<label class="k-card" style="display:block;margin-top:8px"><input type="checkbox" data-scan="' + i + '"' + (item.on === false ? '' : ' checked') + '> ' +
+            '<input class="k-field" data-scan-name="' + i + '" value="' + esc(item.name) + '">' +
+            '<select class="k-field" data-scan-cat="' + i + '">' + cats.map(function (c) { return '<option' + (c === item.category ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select>' +
+            '<select class="k-field" data-scan-amt="' + i + '">' + amounts.map(function (a) { return '<option' + (a === item.amount ? ' selected' : '') + '>' + a + '</option>'; }).join('') + '</select></label>';
+        }).join('') +
+        '<button class="k-btn gold" data-act="confirmpantry">Add checked items</button></div>';
+    }
+    var grouped = {};
+    pantryItems().forEach(function (item) {
+      var cat = item.category || 'Other';
+      if (!grouped[cat]) grouped[cat] = [];
+      grouped[cat].push(item);
+    });
+    cats.forEach(function (cat) {
+      var rows = grouped[cat] || [];
+      if (!rows.length) return;
+      html += '<h3 style="margin:16px 0 8px;font-family:var(--serif);color:#f3e6c4">' + esc(cat) + '</h3>';
+      html += rows.map(function (item) {
+        return '<div class="k-card' + (soon(item) ? ' k-soon' : '') + '"><strong>' + esc(item.name) + '</strong>' +
+          '<div class="k-muted">' + esc(item.amount || '') + (item.qty != null ? ' · qty ' + esc(item.qty) : '') + (item.expiry ? ' · ' + esc(item.expiry) : '') + (soon(item) ? ' · use soon' : '') + '</div>' +
+          (item.notes ? '<div class="k-muted">' + esc(item.notes) + '</div>' : '') +
+          '<div class="k-amt">' + amounts.map(function (a) { return '<button class="k-chip' + (item.amount === a ? ' on' : '') + '" data-act="pamt" data-id="' + esc(item.id) + '" data-amt="' + a + '">' + a + '</button>'; }).join('') + '</div>' +
+          '<div class="k-qty"><button class="k-btn" data-act="pqty" data-id="' + esc(item.id) + '" data-delta="-1">−</button><span>' + esc(item.qty == null ? '0' : item.qty) + '</span><button class="k-btn" data-act="pqty" data-id="' + esc(item.id) + '" data-delta="1">+</button>' +
+          '<button class="k-btn" data-act="pout" data-id="' + esc(item.id) + '">Out</button><button class="k-btn" data-act="pdel" data-id="' + esc(item.id) + '">Remove</button></div></div>';
+      }).join('');
+    });
+    if (!pantryItems().length) html += '<p class="k-muted">No pantry items yet.</p>';
+    html += '<div class="k-card"><h3>What can I cook?</h3>' +
+      '<select class="k-field" data-field="cmeal"><option value="">Any meal</option><option>Breakfast</option><option>Lunch</option><option>Dinner</option><option>Snack</option></select>' +
+      '<input class="k-field" data-field="ctime" placeholder="Time, e.g. 30 minutes">' +
+      '<input class="k-field" data-field="ccuisine" placeholder="Cuisine mood, e.g. Indonesian home cooking">' +
+      '<input class="k-field" data-field="cserv" type="number" min="1" max="12" value="2" placeholder="Servings">' +
+      '<select class="k-field" data-field="cmode"><option value="flex">OK to buy up to 3 items</option><option value="strict">Use only what I have</option></select>' +
+      '<input class="k-field" data-field="cbuy" type="number" min="0" max="8" value="3" placeholder="Buy limit">' +
+      '<button class="k-btn gold" data-act="whatcook">Suggest meals</button>' +
+      (S.cookNote ? '<p class="k-muted">' + esc(S.cookNote) + '</p>' : '') +
+      ((S.ideas || []).map(function (idea, i) {
+        return '<div class="k-card" style="margin-top:10px"><h3>' + esc(idea.title) + '</h3><p>' + esc(idea.why || '') + '</p>' +
+          '<p class="k-muted">Have: ' + esc((idea.have || []).join(', ') || '—') + '</p>' +
+          '<p class="k-muted">To buy: ' + esc((idea.toBuy || []).join(', ') || 'nothing') + '</p>' +
+          '<p class="k-muted">' + esc(idea.minutes != null ? idea.minutes + ' min' : '') + '</p>' +
+          '<ol>' + (idea.steps || []).map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>' +
+          '<button class="k-btn gold" data-act="saveidea" data-id="' + i + '">Save as recipe</button></div>';
+      }).join('')) + '</div>';
+    return html;
   }
 
   function nutrition() {
@@ -538,7 +652,7 @@
     if (!b) return;
     var actName = b.getAttribute('data-act');
     var id = b.getAttribute('data-id');
-    if (actName === 'area') { S.area = id; S.recipeId = ''; rememberArea(); draw(); }
+    if (actName === 'area') { S.area = id; S.recipeId = ''; rememberArea(); draw(); if (S.area === 'pantry') loadPantry(); }
     else if (actName === 'setup') act({ action: 'bootstrap' });
     else if (actName === 'reload') load();
     else if (actName === 'open') { S.recipeId = id || (b.closest('[data-id]') && b.closest('[data-id]').getAttribute('data-id')) || ''; S.servings = 0; S.press = false; S.redraw = false; draw(); }
@@ -597,9 +711,53 @@
     else if (actName === 'shopsavory') act({ action: 'shop', recipeIds: ['kit-r-01', 'kit-r-02', 'kit-r-03', 'kit-r-04', 'kit-r-05'] });
     else if (actName === 'savemeal') act({ action: 'meal', day: val('planDay'), mealType: val('planMeal'), recipeId: val('planRecipe') });
     else if (actName === 'shopplan') act({ action: 'shop', recipeIds: ((S.data && S.data.plans) || []).map(function (p) { return p.recipeId; }) });
-    else if (actName === 'savepantry') act({ action: 'pantry', item: { name: val('pname'), quantity: val('pqty'), unit: val('punit'), location: val('ploc') } });
-    else if (actName === 'parsepantry') api('POST', { kitchen: true, action: 'nl', text: val('pbuy') }).then(function (d) { S.chefOut = d; S.msg = (d.parsed && d.parsed.summary) || ''; draw(); });
-    else if (actName === 'whatcook') api('POST', { kitchen: true, action: 'whatcanicook' }).then(function (d) { S.msg = (d.matches || []).slice(0, 5).map(function (m) { return m.name + (m.canCook ? ' · ready' : ' · missing ' + m.missing.join(', ')); }).join(' | '); draw(); });
+    else if (actName === 'savepantry') pantryAct({ action: 'upsert', item: { name: val('pname'), category: val('pcat'), qty: val('pqty'), amount: val('pamt'), expiry: val('pexp'), notes: val('pnotes') } });
+    else if (actName === 'pamt') pantryAct({ action: 'patch', id: id, amount: b.getAttribute('data-amt') });
+    else if (actName === 'pqty') pantryAct({ action: 'patch', id: id, delta: Number(b.getAttribute('data-delta') || 0) });
+    else if (actName === 'pout') pantryAct({ action: 'out', id: id });
+    else if (actName === 'pdel') pantryAct({ action: 'delete', id: id });
+    else if (actName === 'scanpantry') {
+      var input = document.getElementById('k-pantry-file');
+      var files = input && input.files ? Array.prototype.slice.call(input.files, 0, 4) : [];
+      if (!files.length) { S.msg = 'Choose one or more photos first.'; draw(); return; }
+      S.msg = 'Reading photos…'; draw();
+      Promise.all(files.map(resizePhoto)).then(function (photos) {
+        return pantryApi('POST', { action: 'scan', photos: photos.map(function (data) { return { mime: 'image/jpeg', data: data }; }) });
+      }).then(function (d) {
+        S.scan = (d.items || []).map(function (item) { item.on = true; return item; });
+        S.msg = S.scan.length ? 'Check the photo list before adding.' : 'No products were clear in those photos.';
+        draw();
+      }).catch(function (e) { S.err = e.message; draw(); });
+    }
+    else if (actName === 'confirmpantry') {
+      var picked = [];
+      (S.scan || []).forEach(function (item, i) {
+        var box = document.querySelector('#kitchen-root [data-scan="' + i + '"]');
+        if (box && !box.checked) return;
+        var nameEl = document.querySelector('#kitchen-root [data-scan-name="' + i + '"]');
+        var catEl = document.querySelector('#kitchen-root [data-scan-cat="' + i + '"]');
+        var amtEl = document.querySelector('#kitchen-root [data-scan-amt="' + i + '"]');
+        picked.push({ name: nameEl ? nameEl.value : item.name, category: catEl ? catEl.value : item.category, amount: amtEl ? amtEl.value : item.amount, qty: item.qty, expiry: item.expiry, notes: item.notes });
+      });
+      if (!picked.length) { S.msg = 'Check at least one item.'; draw(); return; }
+      pantryAct({ action: 'bulk', items: picked }).then(function () { S.scan = null; draw(); });
+    }
+    else if (actName === 'whatcook') {
+      S.msg = 'Looking at the pantry…'; draw();
+      pantryApi('POST', { action: 'cook', mealType: val('cmeal'), time: val('ctime'), cuisine: val('ccuisine'), servings: val('cserv'), strict: val('cmode') === 'strict', buyLimit: val('cbuy') }).then(function (d) {
+        S.ideas = d.ideas || [];
+        S.cookNote = d.note || (S.ideas.length ? '' : 'Nothing sensible fits this pantry yet.');
+        S.msg = '';
+        draw();
+      }).catch(function (e) { S.err = e.message; draw(); });
+    }
+    else if (actName === 'saveidea') {
+      var idea = (S.ideas || [])[Number(id)];
+      if (!idea) return;
+      var strict = val('cmode') === 'strict';
+      var names = (idea.have || []).concat(strict ? [] : (idea.toBuy || []));
+      act({ action: 'save', recipe: { name: idea.title, servings: Number(val('cserv') || 2), mealTypes: val('cmeal') ? [val('cmeal')] : [], ingredients: names.map(function (name) { return { name: name, quantity: null, unit: '' }; }), steps: (idea.steps || []).map(function (text, n) { return { n: n + 1, text: text }; }), notes: idea.why || '', status: 'To Try' } }).then(function () { S.area = 'library'; rememberArea(); });
+    }
     else if (actName === 'savekai') act({ action: 'kai', profile: { weightKg: val('kweight') ? Number(val('kweight')) : null, lifeStage: val('kstage'), vetCalorieTarget: val('kvet') ? Number(val('kvet')) : null } });
     else if (actName === 'savekailog') act({ action: 'kailog', treats: val('klog') });
     else if (actName === 'saveprefs') act({ action: 'prefs', prefs: { defaultServings: Number(val('servingsPref') || 2), dislike: val('dislike').split(',').map(function (x) { return x.trim(); }).filter(Boolean), equipment: val('equip').split(',').map(function (x) { return x.trim(); }).filter(Boolean) } });
@@ -614,6 +772,7 @@
     var el = e.target;
     if (!el || !el.getAttribute) return;
     if (el.getAttribute('data-field') === 'q') { S.q = el.value; draw(); }
+    if (el.getAttribute('data-field') === 'pantryQ') { S.pantryQ = el.value; draw(); }
     if (el.getAttribute('data-field') === 'status') { S.status = el.value; draw(); }
     if (el.getAttribute('data-field') === 'chef') S.chef = el.value;
     if (el.id === 'k-photo-file') {
@@ -640,7 +799,7 @@
     var root = document.getElementById(ROOT);
     if (!root) return;
     css(); bind(root);
-    if (!S.data && !S.loading) { S.area = savedArea(); load(); }
-    else draw();
+    if (!S.data && !S.loading) { S.area = savedArea(); load(); if (S.area === 'pantry') loadPantry(); }
+    else { draw(); if (S.area === 'pantry' && !S.pantry) loadPantry(); }
   };
 })();
