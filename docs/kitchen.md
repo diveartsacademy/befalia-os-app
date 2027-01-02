@@ -18,7 +18,7 @@ Starter human recipes are saved as **To Try**. Kai treat ideas are saved for scr
 
 1. Keep the Health page shared with the Befalia OS Notion integration. It already is if Health notes load.
 2. Existing `OS_KEY` and `NOTION_TOKEN` still open Kitchen. Recipe photos use Pollinations and need no image API key. Optional: `KITCHEN_IMAGE_DAILY_CAP` (default 30) limits new cached photos per WITA day. Each photo is generated once and stored on the Notion recipe. Until that stored file exists, cards load Pollinations one at a time and retry after the free-tier wait. Kitchen shows the last saved desk immediately, then refreshes from Notion. Photo backfill stays on the separate `ensurePhotos` call. Kitchen Settings shows the deployed build id.
-3. Optional: `KITCHEN_DB_ID` if you create the database by hand.
+3. Optional: `KITCHEN_DB_ID` if you create the database by hand. Optional: `PANTRY_DB_ID` if the Pantry database already exists.
 4. Optional: `ANTHROPIC_API_KEY` for Ask My Chef. If it is unset, local English and Bahasa parsing still works and nothing is invented.
 5. Optional: `KITCHEN_DAILY_CAP` (default 20) limits Ask My Chef calls per WITA day.
 6. Open the Kitchen tab, unlock with the OS key, tap **Start my Kitchen**.
@@ -49,3 +49,18 @@ There is no destructive SQL migration.
 ## Tests
 
 `node tests/kitchen.test.mjs`
+`node tests/kitchen-pantry.test.mjs`
+
+## Pantry
+
+Kitchen → Pantry uses a Notion database titled `Pantry` under the Health page. Fields are Name, Category, Qty, Amount, Expiry, Notes, and Updated. The first signed-in pantry open creates the database when `PANTRY_DB_ID` is unset.
+
+Bulk seed after merge, with the OS key:
+
+`POST /api/notion?pantry=1`
+
+```json
+{ "pantry": true, "items": [{ "name": "Placeholder rice", "category": "Dry goods", "qty": 1, "amount": "Full", "expiry": "", "notes": "" }] }
+```
+
+Photo reading and What can I cook need `ANTHROPIC_API_KEY`. Photos are not stored. Do not commit pantry contents to this repo.

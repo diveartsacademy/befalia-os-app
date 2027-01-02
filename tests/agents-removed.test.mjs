@@ -15,7 +15,7 @@ assert.match(html, /id="tab-social"/);
 assert.match(html, /id="tab-kitchen"/);
 assert.match(html, /id="tab-business"/);
 assert.match(html, /id="tab-finance"/);
-assert.match(sw, /befalia-os-v69/);
+assert.match(sw, /befalia-os-v70/);
 assert.match(sw, /build\.json/);
 assert.match(sw, /url\.origin !== self\.location\.origin/);
 assert.equal(sw.includes('agent'), false);

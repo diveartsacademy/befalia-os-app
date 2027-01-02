@@ -226,6 +226,19 @@ new `OS_KEY` gate. That is the first thing to check after `OS_KEY` is set in Ver
 - Setup and rollback: `docs/kitchen.md`.
 - Tests: `node tests/kitchen.test.mjs`.
 
+## Kitchen pantry (added 2 Jan 2027)
+
+- Kitchen → Pantry keeps a separate Notion database titled `Pantry` under the same Health page as Befa's Kitchen. The first signed-in pantry open creates it when `PANTRY_DB_ID` is unset. The id is cached. `GET /api/notion?pantry=1&check=1` returns a count only and never creates the database.
+- The panel is not its own serverless function. `api/_pantry-route.js` is called from `/api/notion` when the query or body says `pantry`. `/api/pantry` rewrites to `/api/notion?pantry=1`. Every Notion call uses the shared limiter.
+- `GET /api/notion?pantry=1` needs `x-os-key` and returns `{ok, items, categories, amounts, today, expiring, ai}`. Each item is `{id, name, category, qty, amount, expiry, notes, updated}`.
+- `POST /api/notion?pantry=1` with `{pantry:true, item:{name, category, qty, amount, expiry, notes}}` or `{pantry:true, items:[...]}` adds or updates. Names are matched case-insensitively. A bulk list keeps the last row for a repeated name.
+- `PATCH /api/notion?pantry=1` with `{pantry:true, id, amount, qty}` or `{id, delta}` updates amount or quantity. `POST` with `action:'patch'` does the same.
+- `DELETE /api/notion?pantry=1` with `{pantry:true, id}` archives the row. `POST` with `action:'out'` marks Amount Out and keeps the row.
+- `POST` `action:'scan'` sends one to four photos to Claude and returns `{items, stored:false}`. Photos are not written to Notion or the repo.
+- `POST` `action:'cook'` sends in-stock pantry rows, excluding Out, plus optional `mealType`, `time`, `cuisine`, `servings`, `strict`, and `buyLimit` (default 3). It returns 3 to 5 ideas or an honest empty note. Saving an idea uses the existing Kitchen `save` action.
+- Photo reading and menu ideas need `ANTHROPIC_API_KEY`. Optional `PANTRY_AI_DAILY_CAP` defaults to 20. Pantry names are not written to the server log.
+- Tests: `node tests/kitchen-pantry.test.mjs`.
+
 ## Home, meals, Watch and cycle (added 29 Dec 2026)
 
 - Home reminder, podcasts, Today I Learned, Resurface and Today & ahead now read and write the Notion database **Befalia Home** under Personal Life. Photos stay in Notion. Nothing personal is committed to this public repo.
