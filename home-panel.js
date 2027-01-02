@@ -211,10 +211,21 @@
     drawAhead();
   }
 
+  function clearRefresh() {
+    if (S.msg === 'Refreshing…') S.msg = '';
+  }
+
   function apply(x) {
-    if (!x || !x.j || x.j.ok === false) { S.err = (x && x.j && x.j.error) || 'Could not load Home.'; toast(S.err, false); return; }
+    if (!x || !x.j || x.j.ok === false) {
+      S.err = (x && x.j && x.j.error) || 'Could not load Home.';
+      clearRefresh();
+      toast(S.err, false);
+      drawAll();
+      return;
+    }
     S.data = x.j;
     S.err = '';
+    clearRefresh();
     drawAll();
   }
 
@@ -233,22 +244,41 @@
     if (cached && !S.data) { S.data = cached; S.msg = 'Refreshing…'; drawAll(); }
     S.loading = true;
     drawReminder();
+    var settled = false;
+    var timer = setTimeout(function () {
+      if (settled) return;
+      settled = true;
+      S.loading = false;
+      clearRefresh();
+      if (!S.data) S.err = 'Home is taking longer than usual.';
+      drawAll();
+    }, 12000);
     api('GET').then(function (x) {
+      clearTimeout(timer);
+      if (settled && !(x && x.j && x.j.ok !== false)) return;
+      settled = true;
       S.loading = false;
       if (x && x.j && x.j.ok !== false) writeHome(x.j);
       apply(x);
     }).catch(function (e) {
+      clearTimeout(timer);
       S.loading = false;
-      if (e && e.message === 'key') return;
+      if (e && e.message === 'key') { clearRefresh(); drawAll(); return; }
       var saved = S.data || readHome();
-      if (saved) { S.data = saved; S.err = ''; S.msg = 'Refreshing…'; drawAll(); }
+      var n = attempt || 0;
+      if (saved) { S.data = saved; S.err = ''; }
       else {
         S.err = 'Could not load Home.';
         S.data = { reminder: { text: 'You are loved. You are worthy. You are amazing.' }, topics: [], picks: [], learned: [], resurface: [], ahead: [], keys: {} };
-        drawAll();
       }
-      var n = attempt || 0;
-      if (n < 3) setTimeout(function () { load(n + 1); }, 1500 * Math.pow(2, n));
+      if (n < 3) {
+        S.msg = 'Refreshing…';
+        drawAll();
+        setTimeout(function () { load(n + 1); }, 1500 * Math.pow(2, n));
+        return;
+      }
+      clearRefresh();
+      drawAll();
     });
   }
 

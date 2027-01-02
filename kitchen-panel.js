@@ -22,7 +22,8 @@
     recipeId: '', servings: 0, view: 'grid', q: '', status: '', cook: null, filling: false,
     photoQueue: [], photoActive: 0, photoBlobs: {},
     shopText: '', compare: null, chef: '', chefOut: null, filter: '',
-    pantry: null, pantryQ: '', pantryLoading: false, scan: null, ideas: null, cookNote: ''
+    pantry: null, pantryQ: '', pantryLoading: false, scan: null, ideas: null, cookNote: '',
+    cookAsk: { mealType: '', time: '', cuisine: '', servings: '2', mode: 'flex', buyLimit: '3' }
   };
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -514,7 +515,7 @@
             '<select class="k-field" data-scan-cat="' + i + '">' + cats.map(function (c) { return '<option' + (c === item.category ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select>' +
             '<select class="k-field" data-scan-amt="' + i + '">' + amounts.map(function (a) { return '<option' + (a === item.amount ? ' selected' : '') + '>' + a + '</option>'; }).join('') + '</select></label>';
         }).join('') +
-        '<button class="k-btn gold" data-act="confirmpantry">Add checked items</button></div>';
+        '<div class="k-row"><button class="k-btn gold" data-act="confirmpantry">Add checked items</button><button class="k-btn" data-act="discardscan">Discard</button></div></div>';
     }
     var grouped = {};
     pantryItems().forEach(function (item) {
@@ -536,13 +537,14 @@
       }).join('');
     });
     if (!pantryItems().length) html += '<p class="k-muted">No pantry items yet.</p>';
+    var ask = S.cookAsk || {};
     html += '<div class="k-card"><h3>What can I cook?</h3>' +
-      '<select class="k-field" data-field="cmeal"><option value="">Any meal</option><option>Breakfast</option><option>Lunch</option><option>Dinner</option><option>Snack</option></select>' +
-      '<input class="k-field" data-field="ctime" placeholder="Time, e.g. 30 minutes">' +
-      '<input class="k-field" data-field="ccuisine" placeholder="Cuisine mood, e.g. Indonesian home cooking">' +
-      '<input class="k-field" data-field="cserv" type="number" min="1" max="12" value="2" placeholder="Servings">' +
-      '<select class="k-field" data-field="cmode"><option value="flex">OK to buy up to 3 items</option><option value="strict">Use only what I have</option></select>' +
-      '<input class="k-field" data-field="cbuy" type="number" min="0" max="8" value="3" placeholder="Buy limit">' +
+      '<select class="k-field" data-field="cmeal"><option value="">Any meal</option>' + ['Breakfast', 'Lunch', 'Dinner', 'Snack'].map(function (m) { return '<option' + (ask.mealType === m ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select>' +
+      '<input class="k-field" data-field="ctime" placeholder="Time, e.g. 30 minutes" value="' + esc(ask.time || '') + '">' +
+      '<input class="k-field" data-field="ccuisine" placeholder="Cuisine mood, e.g. Indonesian home cooking" value="' + esc(ask.cuisine || '') + '">' +
+      '<input class="k-field" data-field="cserv" type="number" min="1" max="12" value="' + esc(ask.servings || '2') + '" placeholder="Servings">' +
+      '<select class="k-field" data-field="cmode"><option value="flex"' + (ask.mode === 'strict' ? '' : ' selected') + '>OK to buy up to 3 items</option><option value="strict"' + (ask.mode === 'strict' ? ' selected' : '') + '>Use only what I have</option></select>' +
+      '<input class="k-field" data-field="cbuy" type="number" min="0" max="8" value="' + esc(ask.buyLimit || '3') + '" placeholder="Buy limit">' +
       '<button class="k-btn gold" data-act="whatcook">Suggest meals</button>' +
       (S.cookNote ? '<p class="k-muted">' + esc(S.cookNote) + '</p>' : '') +
       ((S.ideas || []).map(function (idea, i) {
@@ -742,21 +744,24 @@
       if (!picked.length) { S.msg = 'Check at least one item.'; draw(); return; }
       pantryAct({ action: 'bulk', items: picked }).then(function () { S.scan = null; draw(); });
     }
+    else if (actName === 'discardscan') { S.scan = null; S.msg = 'Photo list discarded.'; draw(); }
     else if (actName === 'whatcook') {
+      S.cookAsk = { mealType: val('cmeal'), time: val('ctime'), cuisine: val('ccuisine'), servings: val('cserv') || '2', mode: val('cmode') || 'flex', buyLimit: val('cbuy') || '3' };
       S.msg = 'Looking at the pantry…'; draw();
-      pantryApi('POST', { action: 'cook', mealType: val('cmeal'), time: val('ctime'), cuisine: val('ccuisine'), servings: val('cserv'), strict: val('cmode') === 'strict', buyLimit: val('cbuy') }).then(function (d) {
+      pantryApi('POST', { action: 'cook', mealType: S.cookAsk.mealType, time: S.cookAsk.time, cuisine: S.cookAsk.cuisine, servings: S.cookAsk.servings, strict: S.cookAsk.mode === 'strict', buyLimit: S.cookAsk.buyLimit }).then(function (d) {
         S.ideas = d.ideas || [];
         S.cookNote = d.note || (S.ideas.length ? '' : 'Nothing sensible fits this pantry yet.');
         S.msg = '';
         draw();
-      }).catch(function (e) { S.err = e.message; draw(); });
+      }).catch(function (e) { S.err = e.message; S.msg = ''; draw(); });
     }
     else if (actName === 'saveidea') {
       var idea = (S.ideas || [])[Number(id)];
       if (!idea) return;
-      var strict = val('cmode') === 'strict';
+      var ask = S.cookAsk || {};
+      var strict = ask.mode === 'strict';
       var names = (idea.have || []).concat(strict ? [] : (idea.toBuy || []));
-      act({ action: 'save', recipe: { name: idea.title, servings: Number(val('cserv') || 2), mealTypes: val('cmeal') ? [val('cmeal')] : [], ingredients: names.map(function (name) { return { name: name, quantity: null, unit: '' }; }), steps: (idea.steps || []).map(function (text, n) { return { n: n + 1, text: text }; }), notes: idea.why || '', status: 'To Try' } }).then(function () { S.area = 'library'; rememberArea(); });
+      act({ action: 'save', recipe: { name: idea.title, servings: Number(ask.servings || 2), mealTypes: ask.mealType ? [ask.mealType] : [], ingredients: names.map(function (name) { return { name: name, quantity: null, unit: '' }; }), steps: (idea.steps || []).map(function (text, n) { return { n: n + 1, text: text }; }), notes: idea.why || '', status: 'To Try' } }).then(function () { S.area = 'library'; rememberArea(); });
     }
     else if (actName === 'savekai') act({ action: 'kai', profile: { weightKg: val('kweight') ? Number(val('kweight')) : null, lifeStage: val('kstage'), vetCalorieTarget: val('kvet') ? Number(val('kvet')) : null } });
     else if (actName === 'savekailog') act({ action: 'kailog', treats: val('klog') });

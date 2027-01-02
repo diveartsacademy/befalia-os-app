@@ -358,8 +358,8 @@ export default async function handler(req, res) {
         send(res, 200, { ok: true, ideas: [], note: 'The pantry has nothing marked in stock, so there is no honest meal to suggest yet.', criteria });
         return;
       }
-      const text = await callClaude(cookSystemPrompt(), cookUserPrompt(items, criteria), 1600);
-      const parsed = parseCook(text, criteria);
+      const text = await callClaude(cookSystemPrompt(criteria), cookUserPrompt(items, criteria), 1600);
+      const parsed = parseCook(text, criteria, items);
       send(res, 200, { ok: true, ideas: parsed.ideas, note: parsed.note, criteria });
       return;
     }
