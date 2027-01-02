@@ -124,4 +124,18 @@ t('home requests are recognised and the public files hold no secrets', () => {
   assert.equal(typeof witaDate(), 'string');
 });
 
+t('home reminder clears Refreshing on success, failure, and timeout', async () => {
+  const fs = await import('node:fs');
+  const home = fs.readFileSync(new URL('../home-panel.js', import.meta.url), 'utf8');
+  assert.match(home, /function clearRefresh/);
+  assert.match(home, /S\.msg === 'Refreshing…'/);
+  assert.match(home, /setTimeout\(function \(\) \{/);
+  assert.match(home, /12000/);
+  const apply = home.slice(home.indexOf('function apply'), home.indexOf('function readHome'));
+  assert.match(apply, /clearRefresh\(\)/);
+  const load = home.slice(home.indexOf('function load'), home.indexOf('window.homeMount'));
+  assert.match(load, /clearRefresh\(\)/);
+  assert.match(load, /n < 3/);
+});
+
 console.log(n + ' home tests passed');

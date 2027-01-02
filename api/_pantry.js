@@ -199,13 +199,16 @@ export function cookCriteria(body) {
   return { mealType, time, cuisine, servings, strict, buyLimit };
 }
 
-export function cookSystemPrompt() {
+export function cookSystemPrompt(criteria) {
+  const c = criteria || cookCriteria({});
   return [
     'You suggest home meals from a pantry list.',
     'Prefer Indonesian home-cooking and creative fusion that still tastes like a real home meal.',
     'Return ONLY compact JSON: {"ideas":[{"title":"","why":"","have":["ingredient"],"toBuy":["ingredient"],"steps":["short step"],"minutes":0}],"note":""}',
     'Give 3 to 5 ideas when the pantry can support them. Each idea needs a title, why it fits, ingredients already in the pantry, a to-buy list, 3 to 6 short steps, and minutes.',
-    'In strict mode the to-buy list must be empty. Otherwise to-buy may contain at most the allowed number of items.',
+    c.strict
+      ? 'Strict mode: use ONLY pantry items plus water and salt. Ask for nothing else. The to-buy list must be empty. Do not name rice, bread, or any other food unless it is on the pantry list.'
+      : 'Buy mode: to-buy may contain at most ' + c.buyLimit + ' items. Put every ingredient that is not in the pantry on the to-buy list.',
     'Use only pantry items that are not marked Out. Do not invent stock.',
     'If nothing sensible can be cooked, return {"ideas":[],"note":"a short honest reason"}.',
     'Do not include medical claims.',
@@ -229,22 +232,74 @@ export function cookUserPrompt(items, criteria) {
     c.mealType ? 'Meal type: ' + c.mealType : 'Meal type: any',
     c.time ? 'Time available: ' + c.time : 'Time available: not specified',
     c.cuisine ? 'Cuisine mood: ' + c.cuisine : 'Cuisine mood: Indonesian home-cooking or creative fusion',
-    c.strict ? 'Mode: use only what is in the pantry. toBuy must be empty.' : 'Mode: OK to buy up to ' + c.buyLimit + ' items.',
+    c.strict
+      ? 'Mode: use ONLY pantry items plus water and salt. Ask for nothing else. toBuy must be empty. Do not suggest rice, bread, or any food that is not listed above.'
+      : 'Mode: OK to buy up to ' + c.buyLimit + ' items. Every ingredient not in the pantry must be listed in toBuy.',
   ].join('\n');
 }
 
-export function parseCook(text, criteria) {
+function foldName(value) {
+  return String(value || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function isStaple(name) {
+  const n = foldName(name);
+  return n === 'water' || n === 'salt' || n === 'sea salt' || n === 'kosher salt' || n === 'table salt';
+}
+
+export function matchesPantry(ingredient, items) {
+  const needle = foldName(ingredient);
+  if (!needle || isStaple(needle)) return true;
+  const words = needle.split(' ').filter((word) => word.length > 2);
+  for (const item of inStock(items)) {
+    const hay = foldName(item && item.name);
+    if (!hay) continue;
+    if (hay === needle || hay.includes(needle) || needle.includes(hay)) return true;
+    const pantryWords = hay.split(' ').filter((word) => word.length > 2);
+    if (words.length && words.every((word) => pantryWords.includes(word))) return true;
+  }
+  return false;
+}
+
+function reconcileIdea(row, items) {
+  const have = [];
+  const toBuy = [];
+  const seen = new Set();
+  const push = (list, name) => {
+    const key = foldName(name);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    list.push(name);
+  };
+  for (const name of listOf(row && row.have, 16)) {
+    if (matchesPantry(name, items)) push(have, name);
+    else push(toBuy, name);
+  }
+  for (const name of listOf(row && (row.toBuy || row.buy), 8)) {
+    if (matchesPantry(name, items)) push(have, name);
+    else push(toBuy, name);
+  }
+  return { have, toBuy };
+}
+
+export function parseCook(text, criteria, items) {
   const raw = extractJson(text);
   if (!raw || typeof raw !== 'object') throw fail('The menu ideas could not be read. Try again.', 502);
   const c = criteria || cookCriteria({});
   const ideas = [];
+  const dropped = [];
   for (const row of Array.isArray(raw.ideas) ? raw.ideas.slice(0, 5) : []) {
     const title = clip(row && row.title, 120);
     if (!title) continue;
-    const have = listOf(row.have, 16);
-    let toBuy = listOf(row.toBuy || row.buy, 8);
-    if (c.strict) toBuy = [];
-    else if (toBuy.length > c.buyLimit) toBuy = toBuy.slice(0, c.buyLimit);
+    const checked = reconcileIdea(row, items || []);
+    if (c.strict && checked.toBuy.length) {
+      dropped.push(title + ' needs ' + checked.toBuy.join(', '));
+      continue;
+    }
+    if (!c.strict && checked.toBuy.length > c.buyLimit) {
+      dropped.push(title + ' needs ' + checked.toBuy.join(', '));
+      continue;
+    }
     const steps = listOf(row.steps, 8);
     let minutes = Number(row.minutes);
     if (!Number.isFinite(minutes) || minutes < 0) minutes = null;
@@ -252,15 +307,19 @@ export function parseCook(text, criteria) {
     ideas.push({
       title,
       why: clip(row.why, 280),
-      have,
-      toBuy,
+      have: checked.have,
+      toBuy: c.strict ? [] : checked.toBuy,
       steps,
       minutes,
     });
   }
-  const note = clip(raw.note, 280);
+  let note = clip(raw.note, 280);
   if (!ideas.length) {
-    return { ideas: [], note: note || 'Nothing sensible fits this pantry and these limits.' };
+    note = dropped.length
+      ? 'Nothing fits without extra shopping: ' + dropped.slice(0, 3).join('; ') + '.'
+      : (note || 'Nothing sensible fits this pantry and these limits.');
+  } else if (dropped.length && !note) {
+    note = 'Left out meals that need more than the pantry allows.';
   }
   return { ideas, note };
 }

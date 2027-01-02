@@ -49,24 +49,52 @@ await t('cook prompt leaves Out items out and states the buy limit', async () =>
   assert.match(prompt, /OK to buy up to 3/);
   assert.match(pantry.cookSystemPrompt(), /Indonesian home-cooking/);
   const strict = pantry.cookUserPrompt([{ name: 'Placeholder rice', amount: 'Full' }], pantry.cookCriteria({ strict: true, buyLimit: 5 }));
-  assert.match(strict, /toBuy must be empty/);
+  assert.match(strict, /ONLY pantry items plus water and salt/);
+  assert.match(strict, /Ask for nothing else/);
+  assert.match(pantry.cookSystemPrompt(pantry.cookCriteria({ strict: true })), /ONLY pantry items plus water and salt/);
 });
 
 await t('scan and cook parsers keep only clean rows', async () => {
   const scanned = pantry.parseScan('{"items":[{"name":"Placeholder soy sauce","category":"Sauces"},{"name":""}]}');
   assert.equal(scanned.length, 1);
   assert.equal(scanned[0].category, 'Sauces');
+  const stock = [{ name: 'Placeholder tempeh', amount: 'Half' }, { name: 'Placeholder rice', amount: 'Full' }];
   const cooked = pantry.parseCook(JSON.stringify({
-    ideas: [{ title: 'Placeholder stir fry', why: 'Uses what is here', have: ['Placeholder tempeh'], toBuy: ['lime', 'chili', 'herb', 'oil'], steps: ['Cook.'], minutes: 20 }],
-  }), pantry.cookCriteria({ strict: false, buyLimit: 2 }));
+    ideas: [{ title: 'Placeholder stir fry', why: 'Uses what is here', have: ['Placeholder tempeh'], toBuy: ['lime', 'chili'], steps: ['Cook.'], minutes: 20 }],
+  }), pantry.cookCriteria({ strict: false, buyLimit: 2 }), stock);
+  assert.equal(cooked.ideas.length, 1);
   assert.equal(cooked.ideas[0].toBuy.length, 2);
+  const over = pantry.parseCook(JSON.stringify({
+    ideas: [{ title: 'Placeholder stir fry', have: ['Placeholder tempeh', 'bread'], toBuy: ['lime', 'chili'], steps: ['Cook.'] }],
+  }), pantry.cookCriteria({ strict: false, buyLimit: 2 }), stock);
+  assert.equal(over.ideas.length, 0);
+  assert.match(over.note, /bread/);
   const strict = pantry.parseCook(JSON.stringify({
-    ideas: [{ title: 'Placeholder rice bowl', have: ['Placeholder rice'], toBuy: ['egg'], steps: ['Steam.'] }],
-  }), pantry.cookCriteria({ strict: true }));
+    ideas: [
+      { title: 'Placeholder rice bowl', have: ['Placeholder rice', 'water', 'salt'], toBuy: [], steps: ['Steam.'] },
+      { title: 'Placeholder toast', have: ['Placeholder rice', 'bread'], toBuy: [], steps: ['Toast.'] },
+    ],
+  }), pantry.cookCriteria({ strict: true }), stock);
+  assert.equal(strict.ideas.length, 1);
+  assert.equal(strict.ideas[0].title, 'Placeholder rice bowl');
   assert.deepEqual(strict.ideas[0].toBuy, []);
-  const empty = pantry.parseCook('{"ideas":[],"note":"Not enough here."}', pantry.cookCriteria({}));
+  assert.equal(pantry.matchesPantry('rice', stock), true);
+  assert.equal(pantry.matchesPantry('bread', stock), false);
+  const empty = pantry.parseCook('{"ideas":[],"note":"Not enough here."}', pantry.cookCriteria({}), stock);
   assert.equal(empty.ideas.length, 0);
   assert.match(empty.note, /Not enough/);
+});
+
+await t('suggest meals reads the form before redrawing it', async () => {
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(new URL('../kitchen-panel.js', import.meta.url), 'utf8');
+  const handler = src.slice(src.indexOf("actName === 'whatcook'"), src.indexOf("actName === 'saveidea'"));
+  const readAt = handler.indexOf('S.cookAsk =');
+  const drawAt = handler.indexOf('draw()');
+  assert.ok(readAt !== -1 && drawAt !== -1 && readAt < drawAt);
+  assert.match(handler, /strict: S\.cookAsk\.mode === 'strict'/);
+  assert.match(src, /data-act="discardscan"/);
+  assert.match(src, /ask\.mode === 'strict' \? ' selected'/);
 });
 
 await t('photo reader refuses a missing image and does not keep bytes in the parsed list', async () => {

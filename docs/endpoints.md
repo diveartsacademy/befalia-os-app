@@ -235,7 +235,7 @@ new `OS_KEY` gate. That is the first thing to check after `OS_KEY` is set in Ver
 - `PATCH /api/notion?pantry=1` with `{pantry:true, id, amount, qty}` or `{id, delta}` updates amount or quantity. `POST` with `action:'patch'` does the same.
 - `DELETE /api/notion?pantry=1` with `{pantry:true, id}` archives the row. `POST` with `action:'out'` marks Amount Out and keeps the row.
 - `POST` `action:'scan'` sends one to four photos to Claude and returns `{items, stored:false}`. Photos are not written to Notion or the repo.
-- `POST` `action:'cook'` sends in-stock pantry rows, excluding Out, plus optional `mealType`, `time`, `cuisine`, `servings`, `strict`, and `buyLimit` (default 3). It returns 3 to 5 ideas or an honest empty note. Saving an idea uses the existing Kitchen `save` action.
+- `POST` `action:'cook'` sends in-stock pantry rows, excluding Out, plus optional `mealType`, `time`, `cuisine`, `servings`, `strict`, and `buyLimit` (default 3). Strict mode allows only pantry items plus water and salt. Any other ingredient is treated as a purchase. A strict idea that still needs a purchase is dropped, and buy mode drops an idea whose to-buy list is longer than `buyLimit`. It returns the remaining ideas or an honest empty note. Saving an idea uses the existing Kitchen `save` action.
 - Photo reading and menu ideas need `ANTHROPIC_API_KEY`. Optional `PANTRY_AI_DAILY_CAP` defaults to 20. Pantry names are not written to the server log.
 - Tests: `node tests/kitchen-pantry.test.mjs`.
 
